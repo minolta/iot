@@ -1,0 +1,141 @@
+package me.pixka.iot.s
+
+import me.pixka.iot.d.Humidity
+import me.pixka.iot.d.JobSensor
+import me.pixka.iot.d.VoltBatter
+import me.pixka.iot.o.SensorReadResult
+import org.slf4j.LoggerFactory
+import org.springframework.stereotype.Service
+import org.springframework.web.client.RestClient
+import tools.jackson.databind.JsonNode
+import tools.jackson.databind.json.JsonMapper
+import java.math.BigDecimal
+import java.util.Date
+
+@Service
+class DeviceSensorReader(
+    private val humidityService: HumidityService,
+    private val voltBatterService: VoltBatterService,
+) {
+    private val restClient = RestClient.create()
+    private val jsonMapper = JsonMapper.builder().findAndAddModules().build()
+
+    fun readSensor(target: JobSensor): SensorReadResult {
+        val device = target.device
+        val ip = device?.ip?.trim()?.takeIf { it.isNotEmpty() }
+        if (ip == null) {
+            return errorResult(target, "Sensor device ip is missing")
+        }
+
+        val path = target.readPath?.trim()?.takeIf { it.isNotEmpty() } ?: "/"
+        val url = "http://$ip$path"
+
+        return try {
+            val raw = restClient.get().uri(url).retrieve().body(String::class.java)
+                ?: return errorResult(target, "Empty response from $url")
+            val node = jsonMapper.readTree(raw)
+            val result = parseReading(target, node, raw)
+            if (result.success) {
+                persistReading(target, result)
+            }
+            result
+        } catch (e: Exception) {
+            logger.error("Failed reading sensor id=${target.id} from $url: ${e.message}")
+            errorResult(target, e.message ?: "Read failed")
+        }
+    }
+
+    private fun parseReading(target: JobSensor, node: JsonNode, raw: String): SensorReadResult {
+        val type = target.sensorType?.lowercase() ?: "generic"
+        return when (type) {
+            "humidity" -> SensorReadResult(
+                jobSensorId = target.id,
+                deviceId = target.device_id ?: target.device?.id,
+                deviceName = target.device?.name,
+                sensorType = type,
+                success = true,
+                h = decimal(node, "h"),
+                t = decimal(node, "t", "tmp", "temperature"),
+                raw = raw,
+            )
+
+            "volt", "voltage", "battery" -> SensorReadResult(
+                jobSensorId = target.id,
+                deviceId = target.device_id ?: target.device?.id,
+                deviceName = target.device?.name,
+                sensorType = type,
+                success = true,
+                v = decimal(node, "v", "volt", "voltage"),
+                i = decimal(node, "i", "current"),
+                raw = raw,
+            )
+
+            else -> SensorReadResult(
+                jobSensorId = target.id,
+                deviceId = target.device_id ?: target.device?.id,
+                deviceName = target.device?.name,
+                sensorType = type,
+                success = true,
+                h = decimal(node, "h"),
+                t = decimal(node, "t", "tmp", "temperature"),
+                v = decimal(node, "v", "volt", "voltage"),
+                raw = raw,
+            )
+        }
+    }
+
+    private fun persistReading(target: JobSensor, result: SensorReadResult) {
+        val deviceId = result.deviceId ?: return
+        val readtime = Date()
+        when (target.sensorType?.lowercase()) {
+            "humidity" -> {
+                if (result.h != null || result.t != null) {
+                    humidityService.save(
+                        Humidity(
+                            device_id = deviceId,
+                            h = result.h,
+                            t = result.t,
+                            readtime = readtime,
+                        ),
+                    )
+                }
+            }
+
+            "volt", "voltage", "battery" -> {
+                if (result.v != null || result.i != null) {
+                    voltBatterService.save(
+                        VoltBatter(
+                            device_id = deviceId,
+                            v = result.v,
+                            i = result.i,
+                            readtime = readtime,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun decimal(node: JsonNode, vararg fields: String): BigDecimal? {
+        for (field in fields) {
+            if (node.has(field) && !node.get(field).isNull) {
+                return node.get(field).decimalValue()
+            }
+        }
+        return null
+    }
+
+    private fun errorResult(target: JobSensor, message: String): SensorReadResult =
+        SensorReadResult(
+            jobSensorId = target.id,
+            deviceId = target.device_id ?: target.device?.id,
+            deviceName = target.device?.name,
+            sensorType = target.sensorType,
+            success = false,
+            error = message,
+        )
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(DeviceSensorReader::class.java)
+    }
+}

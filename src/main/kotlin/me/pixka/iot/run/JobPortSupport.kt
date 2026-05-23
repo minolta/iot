@@ -1,0 +1,34 @@
+package me.pixka.iot.run
+
+import me.pixka.iot.d.JobPort
+import me.pixka.iot.s.DevicePortRunner
+import org.slf4j.LoggerFactory
+
+internal object JobPortSupport {
+    private val logger = LoggerFactory.getLogger(JobPortSupport::class.java)
+
+    fun runPorts(
+        jobId: Long,
+        ports: List<JobPort>,
+        portRunner: DevicePortRunner?,
+        shouldContinue: () -> Boolean,
+        onStateChange: (String) -> Unit,
+    ) {
+        ports.forEach { target ->
+            if (!shouldContinue()) return
+            onStateChange("port ${target.port}=${target.resolveValue()} on ${target.device?.name ?: target.device_id}")
+            logger.info(
+                "Job id=$jobId set ${target.port}=${target.resolveValue()} " +
+                    "logic=${target.logic} device=${target.device?.name ?: target.device_id} " +
+                    "runtime=${target.runtime ?: 0}s waittime=${target.waittime ?: 0}s",
+            )
+
+            val runtimeSec = target.runtime ?: 0L
+            val waittimeSec = target.waittime ?: 0L
+            if (portRunner != null && !target.device?.ip.isNullOrBlank()) {
+                portRunner.runPort(target)
+            }
+            JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)
+        }
+    }
+}

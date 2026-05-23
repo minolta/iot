@@ -1,0 +1,66 @@
+package me.pixka.iot.d
+
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+import jakarta.persistence.Column
+import jakarta.persistence.Entity
+import jakarta.persistence.GeneratedValue
+import jakarta.persistence.GenerationType
+import jakarta.persistence.Id
+import jakarta.persistence.JoinColumn
+import jakarta.persistence.ManyToOne
+import jakarta.persistence.Table
+import jakarta.persistence.Transient
+import java.io.Serializable
+import java.math.BigDecimal
+import java.util.Date
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+@Entity
+@Table(name = "iot_job")
+class Job(
+    @Id
+    @GeneratedValue(strategy = GenerationType.IDENTITY)
+    var id: Long = 0,
+    var name: String? = null,
+    @Column(columnDefinition = "text")
+    var description: String? = null,
+    @ManyToOne
+    @JoinColumn(name = "device_id")
+    var device: Device? = null,
+    @Column(insertable = false, updatable = false)
+    var device_id: Long? = null,
+    @ManyToOne
+    @JoinColumn(name = "jobtype_id")
+    var jobtype: JobType? = null,
+    @Column(insertable = false, updatable = false)
+    var jobtype_id: Long? = null,
+    var enable: Boolean? = true,
+    var runtime: Long? = null,
+    var waittime: Long? = null,
+    var sdate: Date? = null,
+    var edate: Date? = null,
+    /** Daily start time, e.g. "09:00" or "9:00 AM" */
+    var stimes: String? = null,
+    /** Daily end time, e.g. "16:00" or "4:00 PM" */
+    var etimes: String? = null,
+    /** Minimum humidity to trigger port actions */
+    var hlow: BigDecimal? = null,
+    /** Maximum humidity to trigger port actions */
+    var hhigh: BigDecimal? = null,
+    /** Minimum temperature to trigger port actions */
+    var tlow: BigDecimal? = null,
+    /** Maximum temperature to trigger port actions */
+    var thigh: BigDecimal? = null,
+    var priority: Int? = 0,
+    @ManyToOne
+    @JoinColumn(name = "jobgroup_id")
+    var jobgroup: JobGroup? = null,
+    @Column(insertable = false, updatable = false)
+    var jobgroup_id: Long? = null,
+    @Transient
+    var ports: List<JobPort>? = null,
+    @Transient
+    var sensors: List<JobSensor>? = null,
+) : Serializable {
+    override fun toString(): String = "Job(id=$id, name=$name, device=${device?.name}, jobtype=${jobtype?.name})"
+}

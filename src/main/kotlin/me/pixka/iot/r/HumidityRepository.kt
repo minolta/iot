@@ -7,6 +7,10 @@ import org.springframework.data.jpa.repository.Query
 import java.util.Date
 
 interface HumidityRepository : JpaRepository<Humidity, Long> {
+    fun countByDevice_id(deviceId: Long): Long
+
+    fun deleteByDevice_id(deviceId: Long)
+
     fun findByDevice_idOrderByReadtimeDesc(deviceId: Long, page: Pageable): List<Humidity>
 
     @Query("from Humidity h where h.device_id = ?1 and h.readtime >= ?2 and h.readtime <= ?3 order by h.readtime")

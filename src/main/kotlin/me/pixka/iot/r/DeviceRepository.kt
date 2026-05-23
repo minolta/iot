@@ -8,6 +8,8 @@ import org.springframework.data.jpa.repository.Query
 interface DeviceRepository : JpaRepository<Device, Long> {
     fun findByMac(mac: String): Device?
 
+    fun findByMacIgnoreCase(mac: String): Device?
+
     @Query(
         """
         from Device d where
