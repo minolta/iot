@@ -25,6 +25,9 @@ class JobWorkerFactory(
             ReadHtJobWorker.JOB_TYPE_NAME ->
                 ReadHtJobWorker(job, sensors, checkTimeService, deviceSensorReader)
 
+            ReadVJobWorker.JOB_TYPE_NAME ->
+                ReadVJobWorker(job, sensors, checkTimeService, deviceSensorReader)
+
             TempJobWorker.JOB_TYPE_NAME ->
                 TempJobWorker(job, ports, sensors, checkTimeService, devicePortRunner, deviceSensorReader)
 
@@ -35,7 +38,15 @@ class JobWorkerFactory(
                 SolarCheckJobWorker(job, checkTimeService, solarService)
 
             SolarRunJobWorker.JOB_TYPE_NAME ->
-                SolarRunJobWorker(job, ports, checkTimeService, solarService, devicePortRunner)
+                SolarRunJobWorker(
+                    job,
+                    ports,
+                    sensors,
+                    checkTimeService,
+                    solarService,
+                    devicePortStatusReader,
+                    devicePortRunner,
+                )
 
             in HumidityJobWorker.JOB_TYPE_NAMES ->
                 HumidityJobWorker(job, ports, sensors, checkTimeService, devicePortRunner, deviceSensorReader)

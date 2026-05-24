@@ -71,11 +71,11 @@ class PortJobWorker(
                 return
             }
 
-            val matched = conditionsMatch(status.ports, conditions)
+            val matched = PortConditionSupport.conditionsMatch(status.ports, conditions)
             if (!matched) {
                 finishCycle("completed: port conditions not matched, ports skipped")
                 logger.info(
-                    "PortJob id=${job.id} port conditions not matched - expected=${formatConditions(conditions)} " +
+                    "PortJob id=${job.id} port conditions not matched - expected=${PortConditionSupport.formatConditions(conditions)} " +
                         "actual=${status.ports}",
                 )
                 return
@@ -112,18 +112,6 @@ class PortJobWorker(
             currentState = finalState
         }
     }
-
-    private fun conditionsMatch(actualPorts: Map<String, Int>, conditions: List<PortJobCondition>): Boolean =
-        conditions.all { condition ->
-            val actual = actualPorts[condition.port.uppercase()]
-            actual != null && actual == condition.expectedValue
-        }
-
-    private fun formatConditions(conditions: List<PortJobCondition>): String =
-        conditions.joinToString(", ") { condition ->
-            val base = "${condition.port}=${condition.expectedValue}"
-            condition.config?.let { "$base|$it" } ?: base
-        }
 
     companion object {
         private val logger = LoggerFactory.getLogger(PortJobWorker::class.java)

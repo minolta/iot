@@ -12,6 +12,7 @@ internal object JobPortSupport {
         ports: List<JobPort>,
         portRunner: DevicePortRunner?,
         shouldContinue: () -> Boolean,
+        waitLocally: Boolean = true,
         onStateChange: (String) -> Unit,
     ) {
         ports.forEach { target ->
@@ -28,7 +29,9 @@ internal object JobPortSupport {
             if (portRunner != null && !target.device?.ip.isNullOrBlank()) {
                 portRunner.runPort(target)
             }
-            JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)
+            if (waitLocally) {
+                JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)
+            }
         }
     }
 }

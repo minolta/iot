@@ -3,8 +3,8 @@ package me.pixka.iot.run
 import me.pixka.iot.o.PortJobCondition
 
 internal object PortJobConditionParser {
-    /** port,D6,0 or port,D6,0|PALAlle */
-    private val portPattern = Regex("""(?i)port\s*,\s*(D\d+)\s*,\s*([^|\n;]+)(?:\s*\|\s*([^\n;]+))?""")
+    /** port,D6,0 or port,fastport,0 */
+    private val portPattern = Regex("""(?i)port\s*,\s*([A-Za-z]\w*)\s*,\s*([^|\n;]+)(?:\s*\|\s*([^\n;]+))?""")
     /** Legacy: D6,0 or D6,0|PALAlle */
     private val commaPattern = Regex("""(?i)(D\d+)\s*,\s*([^|\n;]+)(?:\s*\|\s*([^\n;]+))?""")
     /** Legacy: D6|0 or D6:low */
@@ -38,7 +38,7 @@ internal object PortJobConditionParser {
         val expectedValue = PortLogicSupport.parseExpectedValue(logicRaw.trim()) ?: return null
         val config = configRaw?.trim()?.takeIf { it.isNotEmpty() }
         return PortJobCondition(
-            port = portRaw.uppercase(),
+            port = portRaw.trim(),
             expectedValue = expectedValue,
             config = config,
         )

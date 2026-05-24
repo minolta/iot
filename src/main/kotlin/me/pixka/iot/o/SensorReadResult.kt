@@ -12,6 +12,7 @@ data class SensorReadResult(
     val t: BigDecimal? = null,
     val v: BigDecimal? = null,
     val i: BigDecimal? = null,
+    val p: BigDecimal? = null,
     val raw: String? = null,
     val error: String? = null,
 )

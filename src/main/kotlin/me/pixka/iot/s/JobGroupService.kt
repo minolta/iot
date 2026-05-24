@@ -46,15 +46,18 @@ class JobGroupService(private val repo: JobGroupRepository) {
     }
 }
 
+internal fun Job.groupIdOrNull(): Long? =
+    jobgroup_id?.takeIf { it > 0 } ?: jobgroup?.id?.takeIf { it > 0 }
+
 @Service
 class JobGroupRunService {
 
     fun canRunInGroup(job: Job, runningJobs: Collection<JobRunInterface>): Boolean {
-        val groupId = job.jobgroup_id ?: job.jobgroup?.id ?: return true
+        val groupId = job.groupIdOrNull() ?: return true
         val blocked = runningJobs.any { worker ->
             worker.runStatus() &&
                 worker.getJobId() != job.id &&
-                worker.getJob().jobgroup_id == groupId
+                worker.getJob().groupIdOrNull() == groupId
         }
         if (blocked) {
             logger.debug("Job id=${job.id} waiting - another job in group $groupId is still running")
@@ -66,7 +69,7 @@ class JobGroupRunService {
         runningJobs.any { worker ->
             worker.runStatus() &&
                 worker.getJobId() != excludeJobId &&
-                worker.getJob().jobgroup_id == groupId
+                worker.getJob().groupIdOrNull() == groupId
         }
 
     companion object {

@@ -59,29 +59,50 @@ class DeviceSensorReader(
                 raw = raw,
             )
 
-            "volt", "voltage", "battery" -> SensorReadResult(
-                jobSensorId = target.id,
-                deviceId = target.device_id ?: target.device?.id,
-                deviceName = target.device?.name,
-                sensorType = type,
-                success = true,
-                v = decimal(node, "v", "volt", "voltage"),
-                i = decimal(node, "i", "current"),
-                raw = raw,
-            )
+            "volt", "voltage", "battery" -> {
+                val v = decimal(node, "v", "volt", "voltage")
+                val i = decimal(node, "i", "current")
+                SensorReadResult(
+                    jobSensorId = target.id,
+                    deviceId = target.device_id ?: target.device?.id,
+                    deviceName = target.device?.name,
+                    sensorType = type,
+                    success = true,
+                    v = v,
+                    i = i,
+                    p = resolvePower(v, i, decimal(node, "p", "power")),
+                    raw = raw,
+                )
+            }
 
-            else -> SensorReadResult(
-                jobSensorId = target.id,
-                deviceId = target.device_id ?: target.device?.id,
-                deviceName = target.device?.name,
-                sensorType = type,
-                success = true,
-                h = decimal(node, "h"),
-                t = decimal(node, "t", "tmp", "temperature"),
-                v = decimal(node, "v", "volt", "voltage"),
-                raw = raw,
-            )
+            else -> {
+                val v = decimal(node, "v", "volt", "voltage")
+                val i = decimal(node, "i", "current")
+                SensorReadResult(
+                    jobSensorId = target.id,
+                    deviceId = target.device_id ?: target.device?.id,
+                    deviceName = target.device?.name,
+                    sensorType = type,
+                    success = true,
+                    h = decimal(node, "h"),
+                    t = decimal(node, "t", "tmp", "temperature"),
+                    v = v,
+                    i = i,
+                    p = resolvePower(v, i, decimal(node, "p", "power")),
+                    raw = raw,
+                )
+            }
         }
+    }
+
+    private fun resolvePower(v: BigDecimal?, i: BigDecimal?, p: BigDecimal?): BigDecimal? {
+        if (p != null) {
+            return p
+        }
+        if (v != null && i != null) {
+            return v.multiply(i)
+        }
+        return null
     }
 
     private fun persistReading(target: JobSensor, result: SensorReadResult) {
@@ -102,12 +123,13 @@ class DeviceSensorReader(
             }
 
             "volt", "voltage", "battery" -> {
-                if (result.v != null || result.i != null) {
+                if (result.v != null || result.i != null || result.p != null) {
                     voltBatterService.save(
                         VoltBatter(
                             device_id = deviceId,
                             v = result.v,
                             i = result.i,
+                            p = result.p,
                             readtime = readtime,
                         ),
                     )

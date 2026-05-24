@@ -108,6 +108,9 @@ class JobService(
         resolveJobGroup(job)?.let {
             existing.jobgroup = it
             existing.jobgroup_id = it.id
+        } ?: run {
+            existing.jobgroup = null
+            existing.jobgroup_id = null
         }
         val saved = repo.saveAndFlush(existing)
         saved.ports = job.ports?.let { jobPortService.replaceForJob(saved.id, it) }

@@ -5,6 +5,7 @@ import me.pixka.iot.o.DeviceImportRecord
 import me.pixka.iot.o.DeviceImportResult
 import me.pixka.iot.o.SearchOption
 import me.pixka.iot.s.DeviceImportService
+import me.pixka.iot.s.DeviceLiveJsonService
 import me.pixka.iot.s.DeviceService
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.CrossOrigin
@@ -26,6 +27,7 @@ import tools.jackson.module.kotlin.readValue
 class DeviceControl(
     private val service: DeviceService,
     private val importService: DeviceImportService,
+    private val liveJsonService: DeviceLiveJsonService,
 ) {
     private val objectMapper = jacksonObjectMapper()
 
@@ -42,6 +44,10 @@ class DeviceControl(
     @GetMapping("/get/{id}")
     fun get(@PathVariable id: Long): Device =
         service.find(id) ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Device not found")
+
+    @CrossOrigin
+    @GetMapping("/live-json/{id}")
+    fun liveJson(@PathVariable id: Long): Map<String, Any?> = liveJsonService.fetchLiveJson(id)
 
     @CrossOrigin
     @GetMapping("/list")

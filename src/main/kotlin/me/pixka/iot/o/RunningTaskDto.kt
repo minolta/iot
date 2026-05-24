@@ -19,5 +19,6 @@ data class RunningTaskDto(
 data class RunningTasksResponse(
     val activeCount: Int,
     val bufferSize: Int,
+    val heapMemory: HeapMemoryInfo,
     val tasks: List<RunningTaskDto>,
 )

@@ -1,6 +1,7 @@
 package me.pixka.iot.s
 
 import me.pixka.iot.d.Job
+import me.pixka.iot.o.HeapMemoryInfo
 import me.pixka.iot.o.RunningTaskDto
 import me.pixka.iot.o.RunningTasksResponse
 import me.pixka.iot.run.HumidityJobWorker
@@ -8,6 +9,7 @@ import me.pixka.iot.run.JobRunInterface
 import me.pixka.iot.run.JobWorkerFactory
 import me.pixka.iot.run.PortJobWorker
 import me.pixka.iot.run.ReadHtJobWorker
+import me.pixka.iot.run.ReadVJobWorker
 import me.pixka.iot.run.SolarCheckJobWorker
 import me.pixka.iot.run.SolarRunJobWorker
 import me.pixka.iot.run.TempJobWorker
@@ -15,6 +17,7 @@ import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import jakarta.annotation.PreDestroy
+import java.lang.management.ManagementFactory
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
@@ -101,6 +104,12 @@ class TaskService(
     fun loadAndRunReadHtJobs(): Int =
         loadReadHtJobs().count { job -> canRun(job) && runJob(job) }
 
+    fun loadReadVJobs(): List<Job> =
+        jobService.findEnabledByJobTypeName(ReadVJobWorker.JOB_TYPE_NAME)
+
+    fun loadAndRunReadVJobs(): Int =
+        loadReadVJobs().count { job -> canRun(job) && runJob(job) }
+
     fun loadTempJobs(): List<Job> =
         jobService.findEnabledByJobTypeName(TempJobWorker.JOB_TYPE_NAME)
 
@@ -139,10 +148,20 @@ class TaskService(
 
     fun bufferSize(): Int = runningList.size
 
+    fun heapMemoryInfo(): HeapMemoryInfo {
+        val heap = ManagementFactory.getMemoryMXBean().heapMemoryUsage
+        return HeapMemoryInfo(
+            usedBytes = heap.used,
+            maxBytes = heap.max,
+            committedBytes = heap.committed,
+        )
+    }
+
     fun runningTasksResponse(): RunningTasksResponse =
         RunningTasksResponse(
             activeCount = activeCount(),
             bufferSize = bufferSize(),
+            heapMemory = heapMemoryInfo(),
             tasks = runningList.map { it.toRunningTaskDto() },
         )
 
