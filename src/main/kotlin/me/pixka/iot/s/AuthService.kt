@@ -100,16 +100,32 @@ class AuthService(
 
     @Transactional
     fun ensureAdminUser(username: String, password: String): AppUser {
-        val existing = appUserRepository.findByUsername(username)
+        val trimmedUsername = username.trim()
+        val encodedPassword = passwordEncoder.encode(password)!!
+        val existing = appUserRepository.findByUsername(trimmedUsername)
         if (existing != null) {
-            return existing
+            var changed = false
+            if (!passwordEncoder.matches(password, existing.passwordHash)) {
+                existing.passwordHash = encodedPassword
+                changed = true
+            }
+            if (!existing.enabled) {
+                existing.enabled = true
+                changed = true
+            }
+            if (existing.role.trim().uppercase().removePrefix("ROLE_") != "ADMIN") {
+                existing.role = "ADMIN"
+                changed = true
+            }
+            return if (changed) appUserRepository.save(existing) else existing
         }
-        val user = AppUser(
-            username = username,
-            passwordHash = passwordEncoder.encode(password)!!,
-            role = "ADMIN",
-            enabled = true,
+        return appUserRepository.save(
+            AppUser(
+                username = trimmedUsername,
+                passwordHash = encodedPassword,
+                role = "ADMIN",
+                enabled = true,
+            ),
         )
-        return appUserRepository.save(user)
     }
 }

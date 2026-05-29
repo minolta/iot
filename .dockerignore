@@ -1,0 +1,12 @@
+target/
+.git/
+.gitignore
+.idea/
+.vscode/
+*.iml
+logs/
+data/
+*.md
+Dockerfile
+.dockerignore
+bash.exe.stackdump

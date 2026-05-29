@@ -2,6 +2,7 @@ package me.pixka.iot.c
 
 import me.pixka.iot.d.Job
 import me.pixka.iot.o.CheckinRequest
+import me.pixka.iot.o.JobImportRecord
 import me.pixka.iot.o.JobImportResult
 import me.pixka.iot.o.SearchOption
 import me.pixka.iot.s.JobImportService
@@ -16,7 +17,10 @@ import org.springframework.web.bind.annotation.RequestBody
 import org.springframework.web.bind.annotation.RequestMapping
 import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
+import org.springframework.web.multipart.MultipartFile
 import org.springframework.web.server.ResponseStatusException
+import tools.jackson.module.kotlin.jacksonObjectMapper
+import tools.jackson.module.kotlin.readValue
 
 @RestController
 @RequestMapping("/rest/iot/job")
@@ -24,6 +28,7 @@ class JobControl(
     private val service: JobService,
     private val importService: JobImportService,
 ) {
+    private val objectMapper = jacksonObjectMapper()
 
     @CrossOrigin
     @PostMapping("/add")
@@ -100,9 +105,31 @@ class JobControl(
     }
 
     @CrossOrigin
+    @GetMapping("/export")
+    fun export(@RequestParam(required = false) deviceId: Long?): List<JobImportRecord> =
+        importService.export(deviceId)
+
+    @CrossOrigin
     @PostMapping("/import")
     fun import(
-        @RequestBody records: List<Job>,
+        @RequestBody records: List<JobImportRecord>,
         @RequestParam(required = false, defaultValue = "true") updateExisting: Boolean,
     ): JobImportResult = importService.import(records, updateExisting)
+
+    @CrossOrigin
+    @PostMapping("/import/file")
+    fun importFile(
+        @RequestParam("file") file: MultipartFile,
+        @RequestParam(required = false, defaultValue = "true") updateExisting: Boolean,
+    ): JobImportResult {
+        if (file.isEmpty) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "File is empty")
+        }
+        return try {
+            val records = objectMapper.readValue<List<JobImportRecord>>(file.inputStream)
+            importService.import(records, updateExisting)
+        } catch (e: Exception) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Invalid import file: ${e.message}")
+        }
+    }
 }

@@ -36,4 +36,10 @@ class JobTypeService(private val repo: JobTypeRepository) {
         existing.description = jobType.description
         return save(existing)
     }
+
+    fun ensureJobType(name: String, description: String? = null): JobType {
+        val trimmed = name.trim()
+        findByName(trimmed)?.let { return it }
+        return save(JobType(name = trimmed, description = description))
+    }
 }

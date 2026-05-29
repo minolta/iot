@@ -26,9 +26,10 @@ import javax.crypto.spec.SecretKeySpec
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity(prePostEnabled = true)
-@EnableConfigurationProperties(SecurityProperties::class)
+@EnableConfigurationProperties(SecurityProperties::class, CorsProperties::class, DeviceIpScanProperties::class)
 class SecurityConfig(
     private val securityProperties: SecurityProperties,
+    private val corsProperties: CorsProperties,
 ) {
     @Bean
     fun passwordEncoder(): PasswordEncoder = BCryptPasswordEncoder()
@@ -89,7 +90,7 @@ class SecurityConfig(
     @Bean
     fun corsConfigurationSource(): CorsConfigurationSource {
         val config = CorsConfiguration().apply {
-            allowedOrigins = listOf("http://localhost:4200")
+            allowedOriginPatterns = corsProperties.allowedOriginPatterns
             allowedMethods = listOf("GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS")
             allowedHeaders = listOf("*")
             allowCredentials = true

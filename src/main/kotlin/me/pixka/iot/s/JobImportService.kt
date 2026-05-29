@@ -3,11 +3,20 @@ package me.pixka.iot.s
 import me.pixka.iot.d.Device
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobGroup
+import me.pixka.iot.d.JobPort
+import me.pixka.iot.d.JobSensor
 import me.pixka.iot.d.JobType
+import me.pixka.iot.o.JobImportDeviceRef
+import me.pixka.iot.o.JobImportJobGroupRef
+import me.pixka.iot.o.JobImportJobTypeRef
+import me.pixka.iot.o.JobImportPortRecord
+import me.pixka.iot.o.JobImportRecord
 import me.pixka.iot.o.JobImportResult
+import me.pixka.iot.o.JobImportSensorRecord
 import me.pixka.iot.r.JobRepository
 import org.springframework.stereotype.Service
 import org.springframework.transaction.annotation.Transactional
+import java.util.Date
 
 @Service
 class JobImportService(
@@ -18,8 +27,17 @@ class JobImportService(
     private val jobGroupService: JobGroupService,
 ) {
 
+    fun export(deviceId: Long? = null): List<JobImportRecord> {
+        val jobs = if (deviceId != null) {
+            jobService.findAllByDevice(deviceId)
+        } else {
+            jobService.all()
+        }
+        return jobs.map { toExportRecord(it) }
+    }
+
     @Transactional
-    fun import(records: List<Job>, updateExisting: Boolean = true): JobImportResult {
+    fun import(records: List<JobImportRecord>, updateExisting: Boolean = true): JobImportResult {
         var created = 0
         var updated = 0
         var skipped = 0
@@ -36,38 +54,34 @@ class JobImportService(
                         return@forEachIndexed
                     }
 
-                val device = resolveDevice(record)
+                val device = resolveDevice(record.device)
                     ?: run {
                         skipped++
                         errors.add("$label: device not found")
                         return@forEachIndexed
                     }
 
-                val jobType = resolveJobType(record)
+                val jobType = resolveJobType(record.jobtype)
                     ?: run {
                         skipped++
-                        errors.add("$label: job type not found")
+                        errors.add("$label: job type is required")
                         return@forEachIndexed
                     }
 
-                record.name = name
-                record.device = device
-                record.device_id = device.id
-                record.jobtype = jobType
-                record.jobtype_id = jobType.id
-                resolveJobGroup(record)?.let {
-                    record.jobgroup = it
-                    record.jobgroup_id = it.id
+                val job = toJob(record, name, device, jobType)
+                resolveJobGroup(record.jobgroup)?.let {
+                    job.jobgroup = it
+                    job.jobgroup_id = it.id
                 }
 
                 val existing = jobRepository.findByDevice_idAndNameIgnoreCase(device.id, name)
                 if (existing == null) {
-                    saved.add(jobService.save(record))
+                    saved.add(jobService.save(job))
                     created++
                 } else if (updateExisting) {
-                    record.id = existing.id
+                    job.id = existing.id
                     saved.add(
-                        jobService.edit(record)
+                        jobService.edit(job)
                             ?: throw IllegalStateException("Could not update existing job"),
                     )
                     updated++
@@ -90,24 +104,143 @@ class JobImportService(
         )
     }
 
-    private fun resolveDevice(record: Job): Device? {
-        record.device_id?.let { return deviceService.find(it) }
-        record.device?.id?.takeIf { it > 0 }?.let { return deviceService.find(it) }
-        record.device?.mac?.trim()?.takeIf { it.isNotEmpty() }?.let { return deviceService.findByMac(it) }
+    private fun toExportRecord(job: Job): JobImportRecord =
+        JobImportRecord().apply {
+            name = job.name
+            description = job.description
+            device = job.device?.let { device ->
+                JobImportDeviceRef(
+                    mac = device.mac,
+                    name = device.name,
+                )
+            }
+            jobtype = job.jobtype?.let { type ->
+                JobImportJobTypeRef(
+                    name = type.name,
+                    description = type.description,
+                )
+            }
+            jobgroup = job.jobgroup?.let { group ->
+                JobImportJobGroupRef(name = group.name)
+            }
+            enable = job.enable
+            runtime = job.runtime
+            waittime = job.waittime
+            sdate = job.sdate?.time
+            edate = job.edate?.time
+            stimes = job.stimes
+            etimes = job.etimes
+            hlow = job.hlow
+            hhigh = job.hhigh
+            tlow = job.tlow
+            thigh = job.thigh
+            priority = job.priority
+            ports = job.ports?.map { port ->
+                JobImportPortRecord().apply {
+                    device = port.device?.let { device ->
+                        JobImportDeviceRef(mac = device.mac, name = device.name)
+                    }
+                    this.port = port.port
+                    logic = port.logic
+                    value = port.value
+                    runtime = port.runtime
+                    waittime = port.waittime
+                    enable = port.enable
+                    sortOrder = port.sortOrder
+                }
+            }
+            sensors = job.sensors?.map { sensor ->
+                JobImportSensorRecord().apply {
+                    device = sensor.device?.let { device ->
+                        JobImportDeviceRef(mac = device.mac, name = device.name)
+                    }
+                    name = sensor.name
+                    sensorType = sensor.sensorType
+                    readPath = sensor.readPath
+                    enable = sensor.enable
+                    sortOrder = sensor.sortOrder
+                }
+            }
+        }
+
+    private fun toJob(
+        record: JobImportRecord,
+        name: String,
+        device: Device,
+        jobType: JobType,
+    ): Job = Job(
+        name = name,
+        description = record.description,
+        device = device,
+        device_id = device.id,
+        jobtype = jobType,
+        jobtype_id = jobType.id,
+        enable = record.enable,
+        runtime = record.runtime,
+        waittime = record.waittime,
+        sdate = toDate(record.sdate),
+        edate = toDate(record.edate),
+        stimes = record.stimes,
+        etimes = record.etimes,
+        hlow = record.hlow,
+        hhigh = record.hhigh,
+        tlow = record.tlow,
+        thigh = record.thigh,
+        priority = record.priority,
+        ports = record.ports?.map { toJobPort(it, device) },
+        sensors = record.sensors?.map { toJobSensor(it, device) },
+    )
+
+    private fun toJobPort(record: JobImportPortRecord, defaultDevice: Device): JobPort =
+        JobPort(
+            device = resolveDevice(record.device) ?: defaultDevice,
+            port = record.port,
+            logic = record.logic,
+            value = record.value,
+            runtime = record.runtime,
+            waittime = record.waittime,
+            enable = record.enable,
+            sortOrder = record.sortOrder,
+        )
+
+    private fun toJobSensor(record: JobImportSensorRecord, defaultDevice: Device): JobSensor =
+        JobSensor(
+            device = resolveDevice(record.device) ?: defaultDevice,
+            name = record.name,
+            sensorType = record.sensorType,
+            readPath = record.readPath,
+            enable = record.enable,
+            sortOrder = record.sortOrder,
+        )
+
+    private fun resolveDevice(ref: JobImportDeviceRef?): Device? {
+        if (ref == null) {
+            return null
+        }
+        ref.id?.let { return deviceService.find(it) }
+        ref.mac?.trim()?.takeIf { it.isNotEmpty() }?.let { return deviceService.findByMac(it) }
         return null
     }
 
-    private fun resolveJobType(record: Job): JobType? {
-        record.jobtype_id?.let { return jobTypeService.find(it) }
-        record.jobtype?.id?.takeIf { it > 0 }?.let { return jobTypeService.find(it) }
-        record.jobtype?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { return jobTypeService.findByName(it) }
+    private fun resolveJobType(ref: JobImportJobTypeRef?): JobType? {
+        if (ref == null) {
+            return null
+        }
+        ref.id?.takeIf { it > 0 }?.let { return jobTypeService.find(it) }
+        val name = ref.name?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return jobTypeService.findByName(name)
+            ?: jobTypeService.ensureJobType(name, ref.description)
+    }
+
+    private fun resolveJobGroup(ref: JobImportJobGroupRef?): JobGroup? {
+        if (ref == null) {
+            return null
+        }
+        ref.id?.takeIf { it > 0 }?.let { return jobGroupService.find(it) }
+        ref.name?.trim()?.takeIf { it.isNotEmpty() }?.let { return jobGroupService.findOrCreate(it) }
         return null
     }
 
-    private fun resolveJobGroup(record: Job): JobGroup? {
-        record.jobgroup_id?.let { return jobGroupService.find(it) }
-        record.jobgroup?.id?.takeIf { it > 0 }?.let { return jobGroupService.find(it) }
-        record.jobgroup?.name?.trim()?.takeIf { it.isNotEmpty() }?.let { return jobGroupService.findOrCreate(it) }
-        return null
-    }
+    private fun toDate(epochMillis: Long?): Date? =
+        epochMillis?.takeIf { it > 0 }?.let { Date(it) }
 }

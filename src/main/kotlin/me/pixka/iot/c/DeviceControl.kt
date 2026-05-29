@@ -3,6 +3,8 @@ package me.pixka.iot.c
 import me.pixka.iot.d.Device
 import me.pixka.iot.o.DeviceImportRecord
 import me.pixka.iot.o.DeviceImportResult
+import me.pixka.iot.o.DeviceIpMapping
+import me.pixka.iot.o.DeviceIpUpdateResult
 import me.pixka.iot.o.SearchOption
 import me.pixka.iot.s.DeviceImportService
 import me.pixka.iot.s.DeviceLiveJsonService
@@ -65,6 +67,11 @@ class DeviceControl(
             throw ResponseStatusException(HttpStatus.NOT_FOUND, "Device not found")
         }
     }
+
+    @CrossOrigin
+    @PostMapping("/update-ips")
+    fun updateIps(@RequestBody mappings: List<DeviceIpMapping>): DeviceIpUpdateResult =
+        service.updateIpsByMac(mappings)
 
     @CrossOrigin
     @PostMapping("/import")
