@@ -1,6 +1,7 @@
 package me.pixka.iot.run
 
 import me.pixka.iot.d.Job
+import me.pixka.iot.s.CheckTimeService
 import java.util.concurrent.TimeUnit
 
 internal object JobTimingSupport {
@@ -44,5 +45,31 @@ internal object JobWorkerSupport {
         if (shouldContinue()) {
             onStateChange("exit")
         }
+    }
+}
+
+/**
+ * Combines thread/running flags with schedule re-checks for long-running job phases.
+ */
+internal class ScheduledJobActive(
+    private val job: Job,
+    private val checkTimeService: CheckTimeService,
+    private val isRunning: () -> Boolean,
+    private val onScheduleExit: () -> Unit,
+) {
+    private var scheduleExitHandled = false
+
+    fun isActive(): Boolean {
+        if (!isRunning() || Thread.currentThread().isInterrupted) {
+            return false
+        }
+        if (!checkTimeService.shouldContinueDuringRun(job)) {
+            if (!scheduleExitHandled) {
+                scheduleExitHandled = true
+                onScheduleExit()
+            }
+            return false
+        }
+        return true
     }
 }

@@ -19,6 +19,10 @@ class ReadVJobWorker(
     private var currentState: String? = null
     private var readSummary: String? = null
     private val sensorResults = mutableListOf<SensorReadResult>()
+    private val activeCheck = ScheduledJobActive(job, checkTimeService, { running }) {
+        currentState = "stopped: outside time range"
+        logger.info("ReadV job id=${job.id} stopped - outside time range")
+    }
 
     override fun getJobId(): Long = job.id
 
@@ -80,7 +84,7 @@ class ReadVJobWorker(
         }
     }
 
-    private fun isActive(): Boolean = running && !Thread.currentThread().isInterrupted
+    private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun setState(phase: String) {
         currentState = readSummary?.let { "$it | $phase" } ?: phase

@@ -16,6 +16,10 @@ class SolarCheckJobWorker(
     private var running = false
     private var startTime: Date? = null
     private var currentState: String? = null
+    private val activeCheck = ScheduledJobActive(job, checkTimeService, { running }) {
+        currentState = "stopped: outside time range"
+        logger.info("SolarCheck job id=${job.id} stopped - outside time range")
+    }
 
     override fun getJobId(): Long = job.id
 
@@ -79,7 +83,7 @@ class SolarCheckJobWorker(
         }
     }
 
-    private fun isActive(): Boolean = running && !Thread.currentThread().isInterrupted
+    private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun finishCycle(finalState: String) {
         JobWorkerSupport.finishCycle(job, { phase ->

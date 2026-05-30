@@ -11,6 +11,7 @@ class JobImportRecord {
     var jobtype: JobImportJobTypeRef? = null
     var jobgroup: JobImportJobGroupRef? = null
     var enable: Boolean? = true
+    var enable_logs: Boolean? = false
     var runtime: Long? = null
     var waittime: Long? = null
     var sdate: Long? = null

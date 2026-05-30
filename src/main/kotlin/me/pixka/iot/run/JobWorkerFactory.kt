@@ -7,6 +7,7 @@ import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
+import me.pixka.iot.s.JobLogService
 import me.pixka.iot.s.SolarService
 import org.springframework.stereotype.Component
 
@@ -17,11 +18,12 @@ class JobWorkerFactory(
     private val devicePortStatusReader: DevicePortStatusReader,
     private val solarService: SolarService,
     private val deviceSensorReader: DeviceSensorReader,
+    private val jobLogService: JobLogService,
 ) {
 
     fun create(job: Job, ports: List<JobPort>, sensors: List<JobSensor>): JobRunInterface {
         val jobType = job.jobtype?.name?.trim()?.lowercase()
-        return when (jobType) {
+        val worker = when (jobType) {
             ReadHtJobWorker.JOB_TYPE_NAME ->
                 ReadHtJobWorker(job, sensors, checkTimeService, deviceSensorReader)
 
@@ -53,6 +55,11 @@ class JobWorkerFactory(
 
             else ->
                 JobWorker(job, ports, sensors, devicePortRunner, deviceSensorReader)
+        }
+        return if (job.enable_logs == true) {
+            LoggingJobWorker(worker, jobLogService)
+        } else {
+            worker
         }
     }
 }

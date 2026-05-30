@@ -26,6 +26,11 @@ class SolarRunJobWorker(
     private var runCheck: SolarRunCheck? = null
     private var skipMessage: String? = null
     private var sensorReadSummary: String? = null
+    private val activeCheck = ScheduledJobActive(job, checkTimeService, { running }) {
+        skipMessage = "stopped: outside time range"
+        updateState(null)
+        logger.info("SolarRun job id=${job.id} stopped - outside time range")
+    }
 
     override fun getJobId(): Long = job.id
 
@@ -152,7 +157,7 @@ class SolarRunJobWorker(
         )
     }
 
-    private fun isActive(): Boolean = running && !Thread.currentThread().isInterrupted
+    private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun updateState(phase: String?) {
         currentState = formatState(phase)

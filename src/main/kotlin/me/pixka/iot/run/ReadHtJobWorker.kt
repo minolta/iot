@@ -18,6 +18,10 @@ class ReadHtJobWorker(
     private var startTime: Date? = null
     private var currentState: String? = null
     private val sensorResults = mutableListOf<SensorReadResult>()
+    private val activeCheck = ScheduledJobActive(job, checkTimeService, { running }) {
+        currentState = "stopped: outside time range"
+        logger.info("ReadHt job id=${job.id} stopped - outside time range")
+    }
 
     override fun getJobId(): Long = job.id
 
@@ -76,7 +80,7 @@ class ReadHtJobWorker(
         }
     }
 
-    private fun isActive(): Boolean = running && !Thread.currentThread().isInterrupted
+    private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun readAndSaveHumidity(targets: List<JobSensor>) {
         targets.forEach { target ->

@@ -35,6 +35,8 @@ class Job(
     @Column(insertable = false, updatable = false)
     var jobtype_id: Long? = null,
     var enable: Boolean? = true,
+    /** When true, job run events are persisted to iot_job_log */
+    var enable_logs: Boolean? = false,
     var runtime: Long? = null,
     var waittime: Long? = null,
     var sdate: Date? = null,

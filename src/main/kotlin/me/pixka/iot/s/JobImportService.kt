@@ -124,6 +124,7 @@ class JobImportService(
                 JobImportJobGroupRef(name = group.name)
             }
             enable = job.enable
+            enable_logs = job.enable_logs
             runtime = job.runtime
             waittime = job.waittime
             sdate = job.sdate?.time
@@ -176,6 +177,7 @@ class JobImportService(
         jobtype = jobType,
         jobtype_id = jobType.id,
         enable = record.enable,
+        enable_logs = record.enable_logs,
         runtime = record.runtime,
         waittime = record.waittime,
         sdate = toDate(record.sdate),

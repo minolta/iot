@@ -17,6 +17,7 @@ class JobService(
     private val jobGroupService: JobGroupService,
     private val jobPortService: JobPortService,
     private val jobSensorService: JobSensorService,
+    private val jobLogService: JobLogService,
 ) {
 
     fun save(job: Job): Job {
@@ -47,6 +48,7 @@ class JobService(
         }
         jobPortService.deleteByJobId(id)
         jobSensorService.deleteByJobId(id)
+        jobLogService.deleteByJobId(id)
         repo.deleteById(id)
         return true
     }
@@ -94,6 +96,7 @@ class JobService(
         existing.name = job.name
         existing.description = job.description
         existing.enable = job.enable
+        existing.enable_logs = job.enable_logs
         existing.runtime = job.runtime
         existing.waittime = job.waittime
         existing.sdate = job.sdate
