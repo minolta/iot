@@ -3,7 +3,7 @@ package me.pixka.iot.run
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobPort
 import me.pixka.iot.s.CheckTimeService
-import me.pixka.iot.s.DevicePortRunner
+import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.SolarService
 import org.slf4j.LoggerFactory
 import java.util.Date
@@ -12,6 +12,7 @@ class SolarCheckJobWorker(
     private val job: Job,
     private val checkTimeService: CheckTimeService,
     private val solarService: SolarService,
+    private val deviceService: DeviceService,
 ) : JobRunInterface {
     private var running = false
     private var startTime: Date? = null
@@ -48,13 +49,18 @@ class SolarCheckJobWorker(
                 return
             }
 
-            if (job.device == null) {
+            val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
+            if (device == null) {
                 currentState = "error: job device missing"
                 logger.error("SolarCheck job id=${job.id} failed - job device not configured")
                 return
             }
+            job.device = device
 
-            currentState = "read solar ${job.device?.name ?: job.device?.ip}"
+            currentState = "read solar ${device.name ?: device.mac} dev#${device.id} ip=${device.ip}"
+            logger.info(
+                "SolarCheck job id=${job.id} reading solar dev#${device.id} ip=${device.ip} url=http://${device.ip}/",
+            )
             val solarCheck = solarService.checkAndNotify(job)
             if (solarCheck.error != null && solarCheck.reading?.success != true) {
                 currentState = "error: ${solarCheck.error}"

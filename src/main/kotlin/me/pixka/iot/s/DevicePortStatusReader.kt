@@ -22,9 +22,12 @@ class DevicePortStatusReader {
             ?: return PortStatusResult(success = false, error = "Device ip is missing")
 
         val readPath = path.trim().takeIf { it.isNotEmpty() } ?: "/"
-        val url = "http://$ip$readPath"
+        val url = buildUrl(ip, readPath)
 
         return try {
+            logger.info(
+                "Reading port status url=$url fields=${if (fieldNames.isEmpty()) "all D*" else fieldNames.joinToString(",")}",
+            )
             val raw = restClient.get().uri(url).retrieve().body(String::class.java)
                 ?: return PortStatusResult(success = false, error = "Empty response from $url")
             val node = jsonMapper.readTree(raw)
@@ -33,12 +36,15 @@ class DevicePortStatusReader {
             } else {
                 parseRequestedFields(node, fieldNames)
             }
+            logger.info("Port status read url=$url result=$ports")
             PortStatusResult(success = true, ports = ports, raw = raw)
         } catch (e: Exception) {
             logger.error("Failed reading port status from $url: ${e.message}")
             PortStatusResult(success = false, error = e.message ?: "Read failed")
         }
     }
+
+    private fun buildUrl(ip: String, readPath: String): String = "http://$ip$readPath"
 
     private fun parsePortFields(node: JsonNode): Map<String, Int> {
         val ports = mutableMapOf<String, Int>()

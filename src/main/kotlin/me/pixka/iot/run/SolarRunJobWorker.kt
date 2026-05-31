@@ -1,5 +1,6 @@
 package me.pixka.iot.run
 
+import me.pixka.iot.d.Device
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobPort
 import me.pixka.iot.d.JobSensor
@@ -7,6 +8,7 @@ import me.pixka.iot.o.PortJobCondition
 import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DevicePortStatusReader
+import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.SolarService
 import org.slf4j.LoggerFactory
 import java.util.Date
@@ -17,6 +19,7 @@ class SolarRunJobWorker(
     private val sensors: List<JobSensor> = emptyList(),
     private val checkTimeService: CheckTimeService,
     private val solarService: SolarService,
+    private val deviceService: DeviceService,
     private val portStatusReader: DevicePortStatusReader,
     private val portRunner: DevicePortRunner? = null,
 ) : JobRunInterface {
@@ -60,6 +63,17 @@ class SolarRunJobWorker(
                 return
             }
 
+            if (!solarService.canRunSolar()) {
+                runCheck = SolarRunCheck(
+                    solarCanRun = false,
+                    portConditionsMatch = false,
+                )
+                updateState(null)
+                skipJob("skipped: solarCanRun=false")
+                logger.info("SolarRun job id=${job.id} skipped - solarCanRun=false")
+                return
+            }
+
             if (SolarConfigParser.isNotRunDay(job.description)) {
                 val notRunDays = SolarConfigParser.parseNotRunDays(job.description)
                 skipJob("skipped: today in notrun $notRunDays")
@@ -94,6 +108,7 @@ class SolarRunJobWorker(
             }
 
             updateState("running ports")
+            refreshPortDevices(enabledPorts)
             JobPortSupport.runPorts(
                 jobId = job.id,
                 ports = enabledPorts,
@@ -117,23 +132,13 @@ class SolarRunJobWorker(
     }
 
     private fun evaluateRunCheck(): SolarRunCheck {
-        val solarCanRun = solarService.canRunSolar()
-
         val conditions = PortJobConditionParser.parse(job.description)
         if (conditions.isEmpty()) {
             return SolarRunCheck(
-                solarCanRun = solarCanRun,
+                solarCanRun = true,
                 portConditionsMatch = false,
                 expectedPorts = emptyList(),
                 error = "description must contain port conditions like port,fastport,0",
-            )
-        }
-
-        if (!solarCanRun) {
-            return SolarRunCheck(
-                solarCanRun = false,
-                portConditionsMatch = false,
-                expectedPorts = conditions,
             )
         }
 
@@ -179,13 +184,6 @@ class SolarRunJobWorker(
             ports.entries.joinToString(",") { "${it.key}=${it.value}" }
         }
 
-    private fun sensorLabel(sensor: JobSensor): String =
-        sensor.name?.trim()?.takeIf { it.isNotEmpty() }
-            ?: sensor.device?.name?.trim()?.takeIf { it.isNotEmpty() }
-            ?: sensor.device?.ip?.trim()?.takeIf { it.isNotEmpty() }
-            ?: sensor.device_id?.toString()
-            ?: "sensor"
-
     private fun skipJob(reason: String) {
         skipMessage = reason
         updateState(null)
@@ -213,19 +211,34 @@ class SolarRunJobWorker(
         val summaries = mutableListOf<String>()
         targets.forEach { sensor ->
             if (!isActive()) return SensorPortReadResult(ports = merged)
-            val device = sensor.device
+            val device = resolveSensorDevice(sensor)
                 ?: return SensorPortReadResult(error = "Sensor device missing for ${sensor.name ?: sensor.id}")
             val path = sensor.readPath?.trim()?.takeIf { it.isNotEmpty() } ?: "/"
-            val label = sensorLabel(sensor)
+            val label = sensorLabel(sensor, device)
+            val url = buildReadUrl(device, path)
+            val fieldsText = fieldNames.joinToString(",")
 
-            updateState("read $label")
+            sensorReadSummary = summaries.joinToString(" | ").let { existing ->
+                val pending = "reading $label dev#${device.id} ip=${device.ip} url=$url fields=$fieldsText"
+                if (existing.isBlank()) pending else "$existing | $pending"
+            }
+            updateState("read port $label dev#${device.id} ip=${device.ip}")
+
+            logger.info(
+                "SolarRun job id=${job.id} reading port status label=$label dev#${device.id} " +
+                    "ip=${device.ip} url=$url fields=$fieldsText",
+            )
 
             val status = portStatusReader.readPortStatus(device, path, fieldNames)
             if (!status.success) {
                 val error = status.error ?: "Failed reading $label"
-                summaries.add("$label: error=$error")
+                summaries.add("$label dev#${device.id} ip=${device.ip} url=$url error=$error")
                 sensorReadSummary = summaries.joinToString(" | ")
                 updateState(null)
+                logger.warn(
+                    "SolarRun job id=${job.id} port read failed label=$label dev#${device.id} " +
+                        "ip=${device.ip} url=$url error=$error",
+                )
                 return SensorPortReadResult(
                     ports = merged,
                     error = error,
@@ -234,11 +247,12 @@ class SolarRunJobWorker(
 
             merged.putAll(status.ports)
             val resultText = formatPorts(status.ports)
-            summaries.add("$label: $resultText")
+            summaries.add("$label dev#${device.id} ip=${device.ip} url=$url -> $resultText")
             sensorReadSummary = summaries.joinToString(" | ")
             updateState(null)
             logger.info(
-                "SolarRun job id=${job.id} read $label from ${device.ip}$path -> $resultText",
+                "SolarRun job id=${job.id} port read ok label=$label dev#${device.id} " +
+                    "ip=${device.ip} url=$url result=$resultText",
             )
         }
         return SensorPortReadResult(ports = merged)
@@ -250,7 +264,7 @@ class SolarRunJobWorker(
             return enabled
         }
 
-        val device = job.device ?: return emptyList()
+        val device = resolveJobDevice() ?: return emptyList()
         return listOf(
             JobSensor(
                 device = device,
@@ -261,6 +275,34 @@ class SolarRunJobWorker(
             ),
         )
     }
+
+    private fun resolveJobDevice() =
+        JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
+
+    private fun resolveSensorDevice(sensor: JobSensor) =
+        JobDeviceResolver.resolve(deviceService, sensor.device, sensor.device_id)
+
+    private fun refreshPortDevices(ports: List<JobPort>) {
+        ports.forEach { port ->
+            JobDeviceResolver.resolve(deviceService, port.device, port.device_id)?.let { device ->
+                port.device = device
+                port.device_id = device.id
+            }
+        }
+    }
+
+    private fun buildReadUrl(device: Device, path: String): String {
+        val ip = device.ip?.trim().orEmpty()
+        val readPath = path.trim().takeIf { it.isNotEmpty() } ?: "/"
+        return "http://$ip$readPath"
+    }
+
+    private fun sensorLabel(sensor: JobSensor, device: Device): String =
+        sensor.name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: device.name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: device.ip?.trim()?.takeIf { it.isNotEmpty() }
+            ?: sensor.device_id?.toString()
+            ?: device.id.toString()
 
     private data class SolarRunCheck(
         val solarCanRun: Boolean,

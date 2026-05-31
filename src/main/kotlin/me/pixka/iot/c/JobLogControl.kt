@@ -37,9 +37,9 @@ class JobLogControl(private val service: JobLogService) {
     @CrossOrigin
     @PostMapping("/bydate")
     fun byDate(@RequestBody option: SearchOption): List<JobLog> {
-        val jobId = option.id ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Job id required")
         val start = option.s ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Start date required")
         val end = option.e ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "End date required")
+        val jobId = option.id?.takeIf { it > 0 }
         return service.findByJobAndDateRange(jobId, start, end)
     }
 
@@ -58,7 +58,6 @@ class JobLogControl(private val service: JobLogService) {
     @PostMapping("/count")
     fun count(@RequestBody option: JobLogSearchOption): JobLogCountResult {
         val jobId = option.jobId ?: option.id?.takeIf { it > 0 }
-            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Job id required")
         return service.count(
             jobId = jobId,
             search = option.search ?: "",

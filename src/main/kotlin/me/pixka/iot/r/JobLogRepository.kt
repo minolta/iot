@@ -12,13 +12,24 @@ interface JobLogRepository : JpaRepository<JobLog, Long> {
 
     fun countByJob_id(jobId: Long): Long
 
-    fun countByJob_idAndLevel(jobId: Long, level: String): Long
+    @Query(
+        """
+        select count(l) from JobLog l
+        where (?1 is null or l.job_id = ?1)
+          and l.level = ?2
+        """,
+    )
+    fun countByJobAndLevel(jobId: Long?, level: String): Long
 
-    fun countByJob_idAndLogtimeGreaterThanEqualAndLogtimeLessThanEqual(
-        jobId: Long,
-        start: Date,
-        end: Date,
-    ): Long
+    @Query(
+        """
+        select count(l) from JobLog l
+        where (?1 is null or l.job_id = ?1)
+          and l.logtime >= ?2
+          and l.logtime <= ?3
+        """,
+    )
+    fun countByDateRange(jobId: Long?, start: Date, end: Date): Long
 
     @Modifying
     @Query(
@@ -36,13 +47,13 @@ interface JobLogRepository : JpaRepository<JobLog, Long> {
     @Query(
         """
         from JobLog l
-        where l.job_id = ?1
+        where (?1 is null or l.job_id = ?1)
           and l.logtime >= ?2
           and l.logtime <= ?3
         order by l.logtime desc
         """,
     )
-    fun findByJobAndDateRange(jobId: Long, start: Date, end: Date): List<JobLog>
+    fun findByJobAndDateRange(jobId: Long?, start: Date, end: Date): List<JobLog>
 
     @Query(
         """
@@ -71,7 +82,7 @@ interface JobLogRepository : JpaRepository<JobLog, Long> {
     @Query(
         """
         select count(l) from JobLog l
-        where l.job_id = ?1
+        where (?1 is null or l.job_id = ?1)
           and (
             lower(coalesce(l.message, '')) like lower(concat('%', ?2, '%'))
             or lower(coalesce(l.state, '')) like lower(concat('%', ?2, '%'))
@@ -79,5 +90,5 @@ interface JobLogRepository : JpaRepository<JobLog, Long> {
           )
         """,
     )
-    fun countSearch(jobId: Long, term: String): Long
+    fun countSearch(jobId: Long?, term: String): Long
 }

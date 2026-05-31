@@ -37,7 +37,7 @@ class JobLogService(
         return repo.findByJob_idOrderByLogtimeDesc(jobId, PageRequest.of(pageNumber.toInt(), pageSize.toInt()))
     }
 
-    fun findByJobAndDateRange(jobId: Long, start: Date, end: Date): List<JobLog> =
+    fun findByJobAndDateRange(jobId: Long?, start: Date, end: Date): List<JobLog> =
         repo.findByJobAndDateRange(jobId, start, end)
 
     fun search(jobId: Long?, search: String, level: String?, page: Long?, limit: Long?): List<JobLog> {
@@ -73,18 +73,18 @@ class JobLogService(
         return repo.deleteByJobAndDateRange(jobId, start, end)
     }
 
-    fun countByJobAndDateRange(jobId: Long, start: Date, end: Date): Long =
-        repo.countByJob_idAndLogtimeGreaterThanEqualAndLogtimeLessThanEqual(jobId, start, end)
+    fun countByJobAndDateRange(jobId: Long?, start: Date, end: Date): Long =
+        repo.countByDateRange(jobId, start, end)
 
-    fun count(jobId: Long, search: String, level: String?, start: Date?, end: Date?): JobLogCountResult {
-        val total = repo.countByJob_id(jobId)
+    fun count(jobId: Long?, search: String, level: String?, start: Date?, end: Date?): JobLogCountResult {
+        val total = if (jobId != null) repo.countByJob_id(jobId) else repo.count()
         val trimmedLevel = level?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
         val trimmedSearch = search.trim()
         val matching = when {
             start != null && end != null ->
                 countByJobAndDateRange(jobId, start, end)
             trimmedLevel != null && trimmedSearch.isEmpty() ->
-                repo.countByJob_idAndLevel(jobId, trimmedLevel)
+                repo.countByJobAndLevel(jobId, trimmedLevel)
             trimmedSearch.isNotEmpty() ->
                 repo.countSearch(jobId, trimmedSearch)
             else -> total

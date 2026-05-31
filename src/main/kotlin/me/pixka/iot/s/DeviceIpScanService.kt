@@ -21,11 +21,12 @@ class DeviceIpScanService(
     fun updateFromScanFile(): DeviceIpUpdateResult? {
         val path = Paths.get(properties.filePath)
         if (!Files.isRegularFile(path)) {
-            logger.debug("IP scan file not found: {}", path)
+            logger.info("IP scan file not found (will retry): {}", path)
             return null
         }
 
         return try {
+            logger.info("Reading device IP mappings from {}", path)
             val mappings = readMappings(path)
             if (mappings.isEmpty()) {
                 logger.debug("IP scan file is empty: {}", path)

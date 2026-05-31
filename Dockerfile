@@ -22,7 +22,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends gosu \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1001 --create-home appuser \
-    && mkdir -p /app/data /app/logs \
+    && mkdir -p /app/data /app/logs /app/ipt \
     && chown -R appuser:appuser /app
 
 COPY --from=build /app/target/iot-*.jar /app/app.jar

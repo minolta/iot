@@ -1,6 +1,7 @@
 package me.pixka.iot.s
 
 import me.pixka.iot.config.DeviceIpScanProperties
+import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Component
 
@@ -17,6 +18,11 @@ class DeviceIpScanRunner(
         if (!properties.enabled) {
             return
         }
+        logger.debug("Device IP scan tick: {}", properties.filePath)
         deviceIpScanService.updateFromScanFile()
+    }
+
+    companion object {
+        private val logger = LoggerFactory.getLogger(DeviceIpScanRunner::class.java)
     }
 }

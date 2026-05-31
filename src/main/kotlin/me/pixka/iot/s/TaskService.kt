@@ -1,6 +1,9 @@
 package me.pixka.iot.s
 
 import me.pixka.iot.d.Job
+import me.pixka.iot.d.JobPort
+import me.pixka.iot.d.JobSensor
+import me.pixka.iot.run.JobDeviceResolver
 import me.pixka.iot.o.HeapMemoryInfo
 import me.pixka.iot.o.RunningTaskDto
 import me.pixka.iot.o.RunningTasksResponse
@@ -29,6 +32,7 @@ class TaskService(
     private val jobService: JobService,
     private val jobPortService: JobPortService,
     private val jobSensorService: JobSensorService,
+    private val deviceService: DeviceService,
     private val checkTimeService: CheckTimeService,
     private val jobGroupRunService: JobGroupRunService,
     private val devicePortRunner: DevicePortRunner,
@@ -135,11 +139,36 @@ class TaskService(
         loadSolarJobs().count { job -> canRun(job) && runJob(job) }
 
     private fun runJob(job: Job): Boolean {
-        val ports = job.ports?.takeIf { it.isNotEmpty() }
-            ?: jobPortService.findEnabledByJobId(job.id)
-        val sensors = job.sensors?.takeIf { it.isNotEmpty() }
-            ?: jobSensorService.findEnabledByJobId(job.id)
-        return run(jobWorkerFactory.create(job, ports, sensors))
+        val freshJob = jobService.find(job.id) ?: return false
+        val ports = (freshJob.ports?.takeIf { it.isNotEmpty() }
+            ?: jobPortService.findEnabledByJobId(freshJob.id))
+            .also { refreshPortDevices(it) }
+        val sensors = (freshJob.sensors?.takeIf { it.isNotEmpty() }
+            ?: jobSensorService.findEnabledByJobId(freshJob.id))
+            .also { refreshSensorDevices(it) }
+        JobDeviceResolver.resolve(deviceService, freshJob.device, freshJob.device_id)?.let { device ->
+            freshJob.device = device
+            freshJob.device_id = device.id
+        }
+        return run(jobWorkerFactory.create(freshJob, ports, sensors))
+    }
+
+    private fun refreshPortDevices(ports: List<JobPort>) {
+        ports.forEach { port ->
+            JobDeviceResolver.resolve(deviceService, port.device, port.device_id)?.let { device ->
+                port.device = device
+                port.device_id = device.id
+            }
+        }
+    }
+
+    private fun refreshSensorDevices(sensors: List<JobSensor>) {
+        sensors.forEach { sensor ->
+            JobDeviceResolver.resolve(deviceService, sensor.device, sensor.device_id)?.let { device ->
+                sensor.device = device
+                sensor.device_id = device.id
+            }
+        }
     }
 
     fun runningJobs(): List<JobRunInterface> = runningList.toList()

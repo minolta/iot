@@ -5,6 +5,9 @@ import org.springframework.boot.context.properties.ConfigurationProperties
 @ConfigurationProperties(prefix = "iot.device-ip-scan")
 data class DeviceIpScanProperties(
     val enabled: Boolean = true,
-    val filePath: String = "d:/database/ipnetwork_scan.json",
-    val intervalMs: Long = 60_000,
+    /** JSON array of { "mac", "ip" } — mount into container (see run.sh). */
+    val filePath: String = "/app/ipt/network_scan.json",
+    /** Poll interval; default 10 minutes. */
+    val intervalMs: Long = 600_000,
+    val initialDelayMs: Long = 10_000,
 )

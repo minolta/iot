@@ -7,6 +7,7 @@ import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
+import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.JobLogService
 import me.pixka.iot.s.SolarService
 import org.springframework.stereotype.Component
@@ -16,6 +17,7 @@ class JobWorkerFactory(
     private val checkTimeService: CheckTimeService,
     private val devicePortRunner: DevicePortRunner,
     private val devicePortStatusReader: DevicePortStatusReader,
+    private val deviceService: DeviceService,
     private val solarService: SolarService,
     private val deviceSensorReader: DeviceSensorReader,
     private val jobLogService: JobLogService,
@@ -37,7 +39,7 @@ class JobWorkerFactory(
                 PortJobWorker(job, ports, checkTimeService, devicePortStatusReader, devicePortRunner)
 
             SolarCheckJobWorker.JOB_TYPE_NAME ->
-                SolarCheckJobWorker(job, checkTimeService, solarService)
+                SolarCheckJobWorker(job, checkTimeService, solarService, deviceService)
 
             SolarRunJobWorker.JOB_TYPE_NAME ->
                 SolarRunJobWorker(
@@ -46,6 +48,7 @@ class JobWorkerFactory(
                     sensors,
                     checkTimeService,
                     solarService,
+                    deviceService,
                     devicePortStatusReader,
                     devicePortRunner,
                 )

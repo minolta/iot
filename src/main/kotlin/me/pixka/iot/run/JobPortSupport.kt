@@ -17,10 +17,11 @@ internal object JobPortSupport {
     ) {
         ports.forEach { target ->
             if (!shouldContinue()) return
-            onStateChange("port ${target.port}=${target.resolveValue()} on ${target.device?.name ?: target.device_id}")
+            onStateChange("port ${target.port}=${target.resolveValue()} dev#${target.device_id} ip=${target.device?.ip} on ${target.device?.name ?: target.device_id}")
             logger.info(
                 "Job id=$jobId set ${target.port}=${target.resolveValue()} " +
-                    "logic=${target.logic} device=${target.device?.name ?: target.device_id} " +
+                    "logic=${target.logic} dev#${target.device_id} ip=${target.device?.ip} " +
+                    "device=${target.device?.name ?: target.device_id} " +
                     "runtime=${target.runtime ?: 0}s waittime=${target.waittime ?: 0}s",
             )
 
