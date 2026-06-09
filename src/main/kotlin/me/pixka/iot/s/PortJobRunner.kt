@@ -12,7 +12,7 @@ class PortJobRunner(
     fun runPortJobs() {
         val started = taskService.loadAndRunPortJobs()
         if (started > 0) {
-            logger.debug("Started $started portjob(s)")
+            logger.info("Started $started portjob(s)")
         }
     }
 

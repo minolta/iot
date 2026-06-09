@@ -2,8 +2,10 @@ package me.pixka.iot.s
 
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobPort
+import me.pixka.iot.d.JobPump
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.run.JobDeviceResolver
+import me.pixka.iot.run.JobTypeNames
 import me.pixka.iot.o.HeapMemoryInfo
 import me.pixka.iot.o.RunningTaskDto
 import me.pixka.iot.o.RunningTasksResponse
@@ -12,6 +14,7 @@ import me.pixka.iot.run.JobRunInterface
 import me.pixka.iot.run.JobWorkerFactory
 import me.pixka.iot.run.PortJobWorker
 import me.pixka.iot.run.ReadHtJobWorker
+import me.pixka.iot.run.ReadPressureJobWorker
 import me.pixka.iot.run.ReadVJobWorker
 import me.pixka.iot.run.SolarCheckJobWorker
 import me.pixka.iot.run.SolarRunJobWorker
@@ -26,11 +29,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
+import java.util.concurrent.locks.Condition
+import java.util.concurrent.locks.ReentrantLock
 
 @Service
 class TaskService(
     private val jobService: JobService,
     private val jobPortService: JobPortService,
+    private val jobPumpService: JobPumpService,
     private val jobSensorService: JobSensorService,
     private val deviceService: DeviceService,
     private val checkTimeService: CheckTimeService,
@@ -41,6 +47,8 @@ class TaskService(
 ) {
     private val runningList = CopyOnWriteArrayList<JobRunInterface>()
     private val futures = ConcurrentHashMap<Long, Future<*>>()
+    private val jobRunMonitors = ConcurrentHashMap<Long, ReentrantLock>()
+    private val jobRunConditions = ConcurrentHashMap<Long, Condition>()
     private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
 
     fun loadJobs(mac: String): List<Job> =
@@ -58,13 +66,27 @@ class TaskService(
                 logger.warn("Job ${worker.getJobId()} is already running")
                 false
             } else if (!jobGroupRunService.canRunInGroup(worker.getJob(), runningList)) {
-                logger.debug("Job ${worker.getJobId()} waiting - group has another active job")
+                logger.debug("Job ${worker.getJobId()} blocked - group has another active job")
                 false
             } else {
+                pruneFinishedWorkers(worker.getJobId())
                 runningList.add(worker)
-                val future = executor.submit(worker)
-                futures[worker.getJobId()] = future
-                logger.debug("Started job ${worker.getJobId()}, buffer size ${runningList.size}")
+                val jobId = worker.getJobId()
+                val lock = jobRunLock(jobId)
+                val future = executor.submit {
+                    try {
+                        worker.run()
+                    } finally {
+                        lock.lock()
+                        try {
+                            jobRunCondition(jobId).signalAll()
+                        } finally {
+                            lock.unlock()
+                        }
+                    }
+                }
+                futures[jobId] = future
+                logger.debug("Started job $jobId, buffer size ${runningList.size}")
                 true
             }
         } catch (e: Exception) {
@@ -114,6 +136,14 @@ class TaskService(
     fun loadAndRunReadVJobs(): Int =
         loadReadVJobs().count { job -> canRun(job) && runJob(job) }
 
+    fun loadReadPressureJobs(): List<Job> =
+        ReadPressureJobWorker.JOB_TYPE_NAMES
+            .flatMap { jobService.findEnabledByJobTypeName(it) }
+            .distinctBy { it.id }
+
+    fun loadAndRunReadPressureJobs(): Int =
+        loadReadPressureJobs().count { job -> canRun(job) && runJob(job) }
+
     fun loadTempJobs(): List<Job> =
         jobService.findEnabledByJobTypeName(TempJobWorker.JOB_TYPE_NAME)
 
@@ -139,10 +169,25 @@ class TaskService(
         loadSolarJobs().count { job -> canRun(job) && runJob(job) }
 
     private fun runJob(job: Job): Boolean {
+        if (checkRun(job)) {
+            return false
+        }
+        waitForJobExit(job.id)
+
         val freshJob = jobService.find(job.id) ?: return false
+        if (freshJob.enable == false || !checkTimeService.checkTime(freshJob)) {
+            return false
+        }
+        if (!jobGroupRunService.canRunInGroup(freshJob, runningList)) {
+            return false
+        }
+
         val ports = (freshJob.ports?.takeIf { it.isNotEmpty() }
             ?: jobPortService.findEnabledByJobId(freshJob.id))
             .also { refreshPortDevices(it) }
+        val pumps = (freshJob.pumps?.takeIf { it.isNotEmpty() }
+            ?: jobPumpService.findEnabledByJobId(freshJob.id))
+            .also { refreshPumpDevices(it) }
         val sensors = (freshJob.sensors?.takeIf { it.isNotEmpty() }
             ?: jobSensorService.findEnabledByJobId(freshJob.id))
             .also { refreshSensorDevices(it) }
@@ -150,7 +195,45 @@ class TaskService(
             freshJob.device = device
             freshJob.device_id = device.id
         }
-        return run(jobWorkerFactory.create(freshJob, ports, sensors))
+        return run(jobWorkerFactory.create(freshJob, ports, pumps, sensors))
+    }
+
+    private fun isJobRunning(jobId: Long): Boolean =
+        runningList.any { it.getJobId() == jobId && it.runStatus() }
+
+    private fun jobRunLock(jobId: Long): ReentrantLock =
+        jobRunMonitors.computeIfAbsent(jobId) { ReentrantLock() }
+
+    private fun jobRunCondition(jobId: Long): Condition =
+        jobRunConditions.computeIfAbsent(jobId) { jobRunLock(jobId).newCondition() }
+
+    private fun waitForJobExit(jobId: Long) {
+        val lock = jobRunLock(jobId)
+        val condition = jobRunCondition(jobId)
+        lock.lock()
+        try {
+            while (isJobRunning(jobId)) {
+                logger.info("Job $jobId waiting for previous run to exit")
+                try {
+                    condition.await()
+                } catch (_: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            }
+        } finally {
+            lock.unlock()
+        }
+    }
+
+    private fun signalJobRunExit(jobId: Long) {
+        val lock = jobRunLock(jobId)
+        lock.lock()
+        try {
+            jobRunCondition(jobId).signalAll()
+        } finally {
+            lock.unlock()
+        }
     }
 
     private fun refreshPortDevices(ports: List<JobPort>) {
@@ -158,6 +241,15 @@ class TaskService(
             JobDeviceResolver.resolve(deviceService, port.device, port.device_id)?.let { device ->
                 port.device = device
                 port.device_id = device.id
+            }
+        }
+    }
+
+    private fun refreshPumpDevices(pumps: List<JobPump>) {
+        pumps.forEach { pump ->
+            JobDeviceResolver.resolve(deviceService, pump.device, pump.device_id)?.let { device ->
+                pump.device = device
+                pump.device_id = device.id
             }
         }
     }
@@ -186,31 +278,45 @@ class TaskService(
         )
     }
 
-    fun runningTasksResponse(): RunningTasksResponse =
-        RunningTasksResponse(
-            activeCount = activeCount(),
-            bufferSize = bufferSize(),
+    fun runningTasksResponse(jobTypeName: String? = null): RunningTasksResponse {
+        val normalizedFilter = jobTypeName?.trim()?.takeIf { it.isNotEmpty() }
+            ?.let { JobTypeNames.normalize(it) }
+        val tasks = runningList
+            .map { it.toRunningTaskDto() }
+            .filter { task ->
+                normalizedFilter == null ||
+                    JobTypeNames.normalize(task.jobTypeName) == normalizedFilter
+            }
+        return RunningTasksResponse(
+            activeCount = tasks.count { it.running },
+            bufferSize = tasks.size,
             heapMemory = heapMemoryInfo(),
-            tasks = runningList.map { it.toRunningTaskDto() },
+            tasks = tasks,
         )
+    }
 
     fun kill(jobId: Long): Boolean {
         val worker = runningList.find { it.getJobId() == jobId } ?: return false
         worker.setRun(false)
         futures.remove(jobId)?.cancel(true)
+        signalJobRunExit(jobId)
         logger.info("Kill requested for job $jobId")
         return true
     }
 
     private fun JobRunInterface.toRunningTaskDto(): RunningTaskDto {
         val job = getJob()
+        val fresh = jobService.find(job.id)
+        val resolvedJob = fresh ?: job
+        val device = JobDeviceResolver.resolve(deviceService, resolvedJob.device, resolvedJob.device_id)
+            ?: resolvedJob.device
         return RunningTaskDto(
             jobId = getJobId(),
-            jobName = job.name,
-            description = job.description,
-            deviceId = job.device_id ?: job.device?.id,
-            deviceName = job.device?.name,
-            jobTypeName = job.jobtype?.name,
+            jobName = resolvedJob.name,
+            description = resolvedJob.description,
+            deviceId = device?.id ?: resolvedJob.device_id,
+            deviceName = device?.name,
+            jobTypeName = resolvedJob.jobtype?.name,
             running = runStatus(),
             state = state(),
             startedAt = startRun(),
@@ -219,15 +325,24 @@ class TaskService(
 
     @Scheduled(fixedDelay = 5_000, initialDelay = 1_000)
     fun removeFinishedJobs(): List<JobRunInterface> {
-        val iterator = runningList.iterator()
-        while (iterator.hasNext()) {
-            val item = iterator.next()
-            if (!item.runStatus()) {
-                futures.remove(item.getJobId())
-                runningList.remove(item)
+        val removedJobIds = mutableSetOf<Long>()
+        runningList.removeIf { worker ->
+            if (!worker.runStatus()) {
+                futures.remove(worker.getJobId())
+                removedJobIds.add(worker.getJobId())
+                true
+            } else {
+                false
             }
         }
+        removedJobIds.forEach { signalJobRunExit(it) }
         return runningList.toList()
+    }
+
+    private fun pruneFinishedWorkers(jobId: Long) {
+        if (runningList.removeIf { it.getJobId() == jobId && !it.runStatus() }) {
+            signalJobRunExit(jobId)
+        }
     }
 
     @PreDestroy

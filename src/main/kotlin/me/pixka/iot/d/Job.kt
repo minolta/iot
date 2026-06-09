@@ -35,7 +35,7 @@ class Job(
     @Column(insertable = false, updatable = false)
     var jobtype_id: Long? = null,
     var enable: Boolean? = true,
-    /** When true, job run events are persisted to iot_job_log */
+    /** When true, job run events are kept in memory for the job log API */
     var enable_logs: Boolean? = false,
     var runtime: Long? = null,
     var waittime: Long? = null,
@@ -49,6 +49,8 @@ class Job(
     var hlow: BigDecimal? = null,
     /** Maximum humidity to trigger port actions */
     var hhigh: BigDecimal? = null,
+    /** Pump run time (seconds) — humidity job calls http://device/run?d5=1&delay=pump */
+    var pump: Long? = null,
     /** Minimum temperature to trigger port actions */
     var tlow: BigDecimal? = null,
     /** Maximum temperature to trigger port actions */
@@ -63,6 +65,8 @@ class Job(
     var ports: List<JobPort>? = null,
     @Transient
     var sensors: List<JobSensor>? = null,
+    @Transient
+    var pumps: List<JobPump>? = null,
 ) : Serializable {
     override fun toString(): String = "Job(id=$id, name=$name, device=${device?.name}, jobtype=${jobtype?.name})"
 }

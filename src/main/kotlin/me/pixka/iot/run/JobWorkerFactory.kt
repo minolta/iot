@@ -2,6 +2,7 @@ package me.pixka.iot.run
 
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobPort
+import me.pixka.iot.d.JobPump
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
@@ -23,25 +24,28 @@ class JobWorkerFactory(
     private val jobLogService: JobLogService,
 ) {
 
-    fun create(job: Job, ports: List<JobPort>, sensors: List<JobSensor>): JobRunInterface {
-        val jobType = job.jobtype?.name?.trim()?.lowercase()
-        val worker = when (jobType) {
-            ReadHtJobWorker.JOB_TYPE_NAME ->
+    fun create(job: Job, ports: List<JobPort>, pumps: List<JobPump>, sensors: List<JobSensor>): JobRunInterface {
+        val jobType = JobTypeNames.normalize(job.jobtype?.name)
+        val worker = when {
+            JobTypeNames.matches(jobType, ReadHtJobWorker.JOB_TYPE_NAME) ->
                 ReadHtJobWorker(job, sensors, checkTimeService, deviceSensorReader)
 
-            ReadVJobWorker.JOB_TYPE_NAME ->
+            JobTypeNames.matches(jobType, ReadVJobWorker.JOB_TYPE_NAME) ->
                 ReadVJobWorker(job, sensors, checkTimeService, deviceSensorReader)
 
-            TempJobWorker.JOB_TYPE_NAME ->
+            ReadPressureJobWorker.JOB_TYPE_NAMES.any { JobTypeNames.matches(job.jobtype?.name, it) } ->
+                ReadPressureJobWorker(job, sensors, checkTimeService, deviceSensorReader)
+
+            JobTypeNames.matches(jobType, TempJobWorker.JOB_TYPE_NAME) ->
                 TempJobWorker(job, ports, sensors, checkTimeService, devicePortRunner, deviceSensorReader)
 
-            PortJobWorker.JOB_TYPE_NAME ->
-                PortJobWorker(job, ports, checkTimeService, devicePortStatusReader, devicePortRunner)
+            JobTypeNames.matches(jobType, PortJobWorker.JOB_TYPE_NAME, "port") ->
+                PortJobWorker(job, ports, checkTimeService, deviceService, devicePortStatusReader, devicePortRunner)
 
-            SolarCheckJobWorker.JOB_TYPE_NAME ->
+            JobTypeNames.matches(jobType, SolarCheckJobWorker.JOB_TYPE_NAME) ->
                 SolarCheckJobWorker(job, checkTimeService, solarService, deviceService)
 
-            SolarRunJobWorker.JOB_TYPE_NAME ->
+            JobTypeNames.matches(jobType, SolarRunJobWorker.JOB_TYPE_NAME) ->
                 SolarRunJobWorker(
                     job,
                     ports,
@@ -53,8 +57,8 @@ class JobWorkerFactory(
                     devicePortRunner,
                 )
 
-            in HumidityJobWorker.JOB_TYPE_NAMES ->
-                HumidityJobWorker(job, ports, sensors, checkTimeService, devicePortRunner, deviceSensorReader)
+            HumidityJobWorker.JOB_TYPE_NAMES.any { JobTypeNames.matches(job.jobtype?.name, it) } ->
+                HumidityJobWorker(job, ports, pumps, sensors, checkTimeService, deviceService, devicePortRunner, deviceSensorReader)
 
             else ->
                 JobWorker(job, ports, sensors, devicePortRunner, deviceSensorReader)

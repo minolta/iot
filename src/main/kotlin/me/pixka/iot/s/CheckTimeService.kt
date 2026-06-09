@@ -1,5 +1,6 @@
 package me.pixka.iot.s
 
+import me.pixka.iot.config.ScheduleProperties
 import me.pixka.iot.d.Job
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
@@ -11,25 +12,28 @@ import java.util.Date
 import java.util.Locale
 
 @Service
-class CheckTimeService {
+class CheckTimeService(
+    properties: ScheduleProperties,
+) {
+    private val zoneId: ZoneId = resolveZone(properties.timezone)
 
     fun checkTime(job: Job, now: Date = Date()): Boolean {
         job.sdate?.let { if (now.before(it)) return false }
         job.edate?.let { if (now.after(it)) return false }
-        val localNow = now.toInstant().atZone(ZoneId.systemDefault()).toLocalTime()
+        val localNow = now.toInstant().atZone(zoneId).toLocalTime()
         return checkDailyTime(job.stimes, job.etimes, localNow, job.name ?: "job-${job.id}")
     }
 
-    /** True when the job has a daily window (both start and end) and/or calendar dates. */
+    /** True when the job has a daily window and/or calendar dates. */
     fun hasScheduleConstraints(job: Job): Boolean {
         val start = job.stimes?.trim()?.takeIf { it.isNotEmpty() }
         val end = job.etimes?.trim()?.takeIf { it.isNotEmpty() }
-        return (start != null && end != null) || job.sdate != null || job.edate != null
+        return start != null || end != null || job.sdate != null || job.edate != null
     }
 
     /**
      * Re-check schedule while a worker is running (ports, runtime, waittime).
-     * Jobs without stimes+etimes and without sdate/edate are unchanged.
+     * Jobs without stimes/etimes and without sdate/edate are unchanged.
      */
     fun shouldContinueDuringRun(job: Job, now: Date = Date()): Boolean {
         if (!hasScheduleConstraints(job)) {
@@ -78,6 +82,16 @@ class CheckTimeService {
 
     companion object {
         private val logger = LoggerFactory.getLogger(CheckTimeService::class.java)
+
+        fun resolveZone(timezone: String?): ZoneId {
+            val id = timezone?.trim()?.takeIf { it.isNotEmpty() } ?: return ZoneId.systemDefault()
+            return try {
+                ZoneId.of(id)
+            } catch (e: Exception) {
+                logger.warn("Invalid iot.schedule.timezone '$id', using system default: ${e.message}")
+                ZoneId.systemDefault()
+            }
+        }
 
         private val TIME_PATTERNS = listOf(
             "H:mm",

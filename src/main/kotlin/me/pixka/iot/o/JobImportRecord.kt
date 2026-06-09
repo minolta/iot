@@ -20,10 +20,12 @@ class JobImportRecord {
     var etimes: String? = null
     var hlow: BigDecimal? = null
     var hhigh: BigDecimal? = null
+    var pump: Long? = null
     var tlow: BigDecimal? = null
     var thigh: BigDecimal? = null
     var priority: Int? = 0
     var ports: List<JobImportPortRecord>? = null
+    var pumps: List<JobImportPumpRecord>? = null
     var sensors: List<JobImportSensorRecord>? = null
 }
 
@@ -55,6 +57,16 @@ class JobImportPortRecord {
     var value: Int? = null
     var runtime: Long? = null
     var waittime: Long? = null
+    var enable: Boolean? = true
+    var sortOrder: Int? = 0
+}
+
+@JsonIgnoreProperties(ignoreUnknown = true)
+class JobImportPumpRecord {
+    var device: JobImportDeviceRef? = null
+    var port: String? = null
+    var value: Int? = 1
+    var runtime: Long? = null
     var enable: Boolean? = true
     var sortOrder: Int? = 0
 }

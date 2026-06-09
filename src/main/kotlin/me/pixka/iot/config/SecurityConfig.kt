@@ -26,7 +26,13 @@ import javax.crypto.spec.SecretKeySpec
 @Configuration
 @EnableWebSecurity
 @EnableMethodSecurity(prePostEnabled = true)
-@EnableConfigurationProperties(SecurityProperties::class, CorsProperties::class, DeviceIpScanProperties::class)
+@EnableConfigurationProperties(
+    SecurityProperties::class,
+    CorsProperties::class,
+    DeviceIpScanProperties::class,
+    JobLogProperties::class,
+    ScheduleProperties::class,
+)
 class SecurityConfig(
     private val securityProperties: SecurityProperties,
     private val corsProperties: CorsProperties,

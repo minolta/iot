@@ -4,12 +4,14 @@ import me.pixka.iot.d.Device
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobGroup
 import me.pixka.iot.d.JobPort
+import me.pixka.iot.d.JobPump
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.d.JobType
 import me.pixka.iot.o.JobImportDeviceRef
 import me.pixka.iot.o.JobImportJobGroupRef
 import me.pixka.iot.o.JobImportJobTypeRef
 import me.pixka.iot.o.JobImportPortRecord
+import me.pixka.iot.o.JobImportPumpRecord
 import me.pixka.iot.o.JobImportRecord
 import me.pixka.iot.o.JobImportResult
 import me.pixka.iot.o.JobImportSensorRecord
@@ -133,6 +135,7 @@ class JobImportService(
             etimes = job.etimes
             hlow = job.hlow
             hhigh = job.hhigh
+            pump = job.pump
             tlow = job.tlow
             thigh = job.thigh
             priority = job.priority
@@ -148,6 +151,18 @@ class JobImportService(
                     waittime = port.waittime
                     enable = port.enable
                     sortOrder = port.sortOrder
+                }
+            }
+            pumps = job.pumps?.map { pump ->
+                JobImportPumpRecord().apply {
+                    device = pump.device?.let { device ->
+                        JobImportDeviceRef(mac = device.mac, name = device.name)
+                    }
+                    port = pump.port
+                    value = pump.value
+                    runtime = pump.runtime
+                    enable = pump.enable
+                    sortOrder = pump.sortOrder
                 }
             }
             sensors = job.sensors?.map { sensor ->
@@ -186,12 +201,24 @@ class JobImportService(
         etimes = record.etimes,
         hlow = record.hlow,
         hhigh = record.hhigh,
+        pump = record.pump,
         tlow = record.tlow,
         thigh = record.thigh,
         priority = record.priority,
         ports = record.ports?.map { toJobPort(it, device) },
+        pumps = record.pumps?.map { toJobPump(it, device) },
         sensors = record.sensors?.map { toJobSensor(it, device) },
     )
+
+    private fun toJobPump(record: JobImportPumpRecord, defaultDevice: Device): JobPump =
+        JobPump(
+            device = resolveDevice(record.device) ?: defaultDevice,
+            port = record.port,
+            value = record.value ?: 1,
+            runtime = record.runtime,
+            enable = record.enable,
+            sortOrder = record.sortOrder,
+        )
 
     private fun toJobPort(record: JobImportPortRecord, defaultDevice: Device): JobPort =
         JobPort(

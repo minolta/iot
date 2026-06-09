@@ -16,6 +16,7 @@ class JobService(
     private val jobTypeService: JobTypeService,
     private val jobGroupService: JobGroupService,
     private val jobPortService: JobPortService,
+    private val jobPumpService: JobPumpService,
     private val jobSensorService: JobSensorService,
     private val jobLogService: JobLogService,
 ) {
@@ -33,6 +34,7 @@ class JobService(
         }
         val saved = repo.saveAndFlush(job)
         saved.ports = job.ports?.let { jobPortService.replaceForJob(saved.id, it) } ?: emptyList()
+        saved.pumps = job.pumps?.let { jobPumpService.replaceForJob(saved.id, it) } ?: emptyList()
         saved.sensors = job.sensors?.let { jobSensorService.replaceForJob(saved.id, it) } ?: emptyList()
         return saved
     }
@@ -47,6 +49,7 @@ class JobService(
             return false
         }
         jobPortService.deleteByJobId(id)
+        jobPumpService.deleteByJobId(id)
         jobSensorService.deleteByJobId(id)
         jobLogService.deleteByJobId(id)
         repo.deleteById(id)
@@ -70,7 +73,7 @@ class JobService(
         repo.findByDevice_idAndEnableOrderByPriorityDescIdAsc(deviceId, true).map { attachDetails(it) }
 
     fun findEnabledByJobTypeName(jobTypeName: String): List<Job> =
-        repo.findByJobtype_nameAndEnableOrderByPriorityDescIdAsc(jobTypeName, true).map { attachDetails(it) }
+        repo.findByJobtypeNameNormalizedAndEnableOrderByPriorityDescIdAsc(jobTypeName, true).map { attachDetails(it) }
 
     fun findAllByDevice(deviceId: Long): List<Job> =
         repo.findByDevice_idOrderByPriorityDescIdAsc(deviceId).map { attachDetails(it) }
@@ -105,6 +108,7 @@ class JobService(
         existing.etimes = job.etimes
         existing.hlow = job.hlow
         existing.hhigh = job.hhigh
+        existing.pump = job.pump
         existing.tlow = job.tlow
         existing.thigh = job.thigh
         existing.priority = job.priority
@@ -118,6 +122,8 @@ class JobService(
         val saved = repo.saveAndFlush(existing)
         saved.ports = job.ports?.let { jobPortService.replaceForJob(saved.id, it) }
             ?: jobPortService.findByJobId(saved.id)
+        saved.pumps = job.pumps?.let { jobPumpService.replaceForJob(saved.id, it) }
+            ?: jobPumpService.findByJobId(saved.id)
         saved.sensors = job.sensors?.let { jobSensorService.replaceForJob(saved.id, it) }
             ?: jobSensorService.findByJobId(saved.id)
         return saved
@@ -125,6 +131,7 @@ class JobService(
 
     fun attachDetails(job: Job): Job {
         job.ports = jobPortService.findByJobId(job.id)
+        job.pumps = jobPumpService.findByJobId(job.id)
         job.sensors = jobSensorService.findByJobId(job.id)
         return job
     }

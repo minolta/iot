@@ -2,6 +2,7 @@ package me.pixka.iot.s
 
 import me.pixka.iot.d.Humidity
 import me.pixka.iot.d.JobSensor
+import me.pixka.iot.d.Pressure
 import me.pixka.iot.d.VoltBatter
 import me.pixka.iot.o.SensorReadResult
 import org.slf4j.LoggerFactory
@@ -16,6 +17,7 @@ import java.util.Date
 class DeviceSensorReader(
     private val humidityService: HumidityService,
     private val voltBatterService: VoltBatterService,
+    private val pressureService: PressureService,
 ) {
     private val restClient = RestClient.create()
     private val jsonMapper = JsonMapper.builder().findAndAddModules().build()
@@ -75,6 +77,20 @@ class DeviceSensorReader(
                 )
             }
 
+            "pressure" -> {
+                val psi = decimal(node, "psi", "pressure")
+                SensorReadResult(
+                    jobSensorId = target.id,
+                    deviceId = target.device_id ?: target.device?.id,
+                    deviceName = target.device?.name,
+                    sensorType = type,
+                    success = psi != null,
+                    psi = psi,
+                    raw = raw,
+                    error = if (psi == null) "JSON missing psi/pressure field" else null,
+                )
+            }
+
             else -> {
                 val v = decimal(node, "v", "volt", "voltage")
                 val i = decimal(node, "i", "current")
@@ -130,6 +146,18 @@ class DeviceSensorReader(
                             v = result.v,
                             i = result.i,
                             p = result.p,
+                            readtime = readtime,
+                        ),
+                    )
+                }
+            }
+
+            "pressure" -> {
+                if (result.psi != null) {
+                    pressureService.save(
+                        Pressure(
+                            device_id = deviceId,
+                            psi = result.psi,
                             readtime = readtime,
                         ),
                     )

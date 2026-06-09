@@ -13,6 +13,7 @@ internal object JobPortSupport {
         portRunner: DevicePortRunner?,
         shouldContinue: () -> Boolean,
         waitLocally: Boolean = true,
+        usePortDeviceTiming: Boolean = true,
         onStateChange: (String) -> Unit,
     ) {
         ports.forEach { target ->
@@ -22,13 +23,15 @@ internal object JobPortSupport {
                 "Job id=$jobId set ${target.port}=${target.resolveValue()} " +
                     "logic=${target.logic} dev#${target.device_id} ip=${target.device?.ip} " +
                     "device=${target.device?.name ?: target.device_id} " +
-                    "runtime=${target.runtime ?: 0}s waittime=${target.waittime ?: 0}s",
+                    "runtime=${if (usePortDeviceTiming) target.runtime ?: 0L else 0L}s " +
+                    "waittime=${if (usePortDeviceTiming) target.waittime ?: 0L else 0L}s " +
+                    "waitLocally=$waitLocally",
             )
 
-            val runtimeSec = target.runtime ?: 0L
-            val waittimeSec = target.waittime ?: 0L
+            val runtimeSec = if (usePortDeviceTiming) target.runtime ?: 0L else 0L
+            val waittimeSec = if (usePortDeviceTiming) target.waittime ?: 0L else 0L
             if (portRunner != null && !target.device?.ip.isNullOrBlank()) {
-                portRunner.runPort(target)
+                portRunner.runPort(target, usePortDeviceTiming)
             }
             if (waitLocally) {
                 JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)

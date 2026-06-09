@@ -2,19 +2,23 @@ package me.pixka.iot.run
 
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobPort
+import me.pixka.iot.d.JobPump
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.o.SensorReadResult
 import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DeviceSensorReader
+import me.pixka.iot.s.DeviceService
 import org.slf4j.LoggerFactory
 import java.util.Date
 
 class HumidityJobWorker(
     private val job: Job,
     private val ports: List<JobPort> = emptyList(),
+    private val pumps: List<JobPump> = emptyList(),
     private val sensors: List<JobSensor> = emptyList(),
     private val checkTimeService: CheckTimeService,
+    private val deviceService: DeviceService,
     private val portRunner: DevicePortRunner? = null,
     private val sensorReader: DeviceSensorReader? = null,
 ) : JobRunInterface {
@@ -71,25 +75,84 @@ class HumidityJobWorker(
 
             val humidityInRange = readHumidityAndCheckRange(enabledSensors)
             if (!humidityInRange) {
-                finishCycle("completed: humidity out of range, ports skipped")
+                finishCycle("completed: humidity out of range, pump skipped")
                 logger.info(
                     "Humidity job id=${job.id} finished - humidity outside range " +
-                        "hlow=${job.hlow} hhigh=${job.hhigh}, ports not run",
+                        "hlow=${job.hlow} hhigh=${job.hhigh}, pump not run",
                 )
                 return
             }
 
+            val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
+            if (device == null) {
+                finishCycle("error: job device missing")
+                logger.error("Humidity job id=${job.id} failed - job device not configured")
+                return
+            }
+            job.device = device
+
+            val enabledPumps = resolveEnabledPumps()
             val enabledPorts = ports.filter { it.enable != false }
-            if (enabledPorts.isEmpty()) {
-                finishCycle("completed: humidity in range, no ports")
-                logger.info("Humidity job id=${job.id} humidity in range but no ports configured")
+            if (enabledPumps.isEmpty() && enabledPorts.isEmpty()) {
+                finishCycle("completed: humidity in range, no pumps or ports configured")
+                logger.info("Humidity job id=${job.id} humidity in range but no pumps or ports configured")
                 return
             }
 
-            currentState = "running ports"
-            JobPortSupport.runPorts(job.id, enabledPorts, portRunner, { isActive() }) { currentState = it }
-            finishCycle("completed: humidity in range, ports executed")
-            logger.info("Humidity job id=${job.id} completed - ports executed")
+            val pumpSimultaneous = JobPumpTimingSupport.isSimultaneousPumpMode(job.description, enabledPumps)
+            val portSimultaneous = PortJobModeParser.isSimultaneousPorts(job.description)
+
+            if (enabledPumps.isNotEmpty()) {
+                enabledPumps.forEach { pump ->
+                    JobDeviceResolver.resolve(deviceService, pump.device, pump.device_id)?.let { target ->
+                        pump.device = target
+                        pump.device_id = target.id
+                    }
+                }
+                currentState = if (pumpSimultaneous) "running pumps (multi)" else "running pumps"
+                if (pumpSimultaneous) {
+                    logger.info(
+                        "Humidity job id=${job.id} simultaneous pump mode - fire all pumps, " +
+                            "gpioPerPortRuntime=${!portSimultaneous}",
+                    )
+                }
+                JobPumpSupport.runPumps(
+                    jobId = job.id,
+                    pumps = enabledPumps,
+                    portRunner = portRunner,
+                    shouldContinue = { isActive() },
+                    simultaneous = pumpSimultaneous,
+                    onStateChange = { currentState = it },
+                )
+            }
+
+            if (enabledPorts.isNotEmpty()) {
+                enabledPorts.forEach { port ->
+                    JobDeviceResolver.resolve(deviceService, port.device, port.device_id)?.let { target ->
+                        port.device = target
+                        port.device_id = target.id
+                    }
+                }
+                currentState = if (portSimultaneous) "running ports (multi)" else "running ports"
+                if (portSimultaneous) {
+                    logger.info(
+                        "Humidity job id=${job.id} simultaneous GPIO mode - fire all ports, " +
+                            "job runtime=${job.runtime ?: 0}s waittime=${job.waittime ?: 0}s",
+                    )
+                }
+                JobPortSupport.runPorts(
+                    jobId = job.id,
+                    ports = enabledPorts,
+                    portRunner = portRunner,
+                    shouldContinue = { isActive() },
+                    waitLocally = !portSimultaneous,
+                    usePortDeviceTiming = !portSimultaneous,
+                    onStateChange = { currentState = it },
+                )
+            }
+
+            finishCycle("completed: humidity in range, pumps executed")
+            logger.info("Humidity job id=${job.id} completed - pumps/ports executed")
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             currentState = "interrupted"
@@ -100,6 +163,25 @@ class HumidityJobWorker(
         } finally {
             running = false
         }
+    }
+
+    private fun resolveEnabledPumps(): List<JobPump> {
+        val configured = (pumps.ifEmpty { job.pumps.orEmpty() }).filter { it.enable != false }
+        if (configured.isNotEmpty()) {
+            return configured
+        }
+        val legacyDelay = job.pump ?: return emptyList()
+        val device = job.device ?: return emptyList()
+        return listOf(
+            JobPump(
+                device = device,
+                device_id = device.id,
+                port = LEGACY_PUMP_PORT_KEY,
+                value = 1,
+                runtime = legacyDelay,
+                enable = true,
+            ),
+        )
     }
 
     private fun isActive(): Boolean = activeCheck.isActive()
@@ -167,6 +249,9 @@ class HumidityJobWorker(
     companion object {
         private val logger = LoggerFactory.getLogger(HumidityJobWorker::class.java)
 
+        const val LEGACY_PUMP_PORT_KEY = "d5"
+
         val JOB_TYPE_NAMES = setOf("humidity", "runhbyd1", "readhumidity")
     }
 }
+

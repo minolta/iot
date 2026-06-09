@@ -6,6 +6,7 @@ import me.pixka.iot.o.PortJobCondition
 import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DevicePortStatusReader
+import me.pixka.iot.s.DeviceService
 import org.slf4j.LoggerFactory
 import java.util.Date
 
@@ -13,6 +14,7 @@ class PortJobWorker(
     private val job: Job,
     private val ports: List<JobPort> = emptyList(),
     private val checkTimeService: CheckTimeService,
+    private val deviceService: DeviceService,
     private val portStatusReader: DevicePortStatusReader,
     private val portRunner: DevicePortRunner? = null,
 ) : JobRunInterface {
@@ -46,31 +48,35 @@ class PortJobWorker(
             logger.info("PortJob id=${job.id} name=${job.name}")
 
             if (!checkTimeService.checkTime(job)) {
-                currentState = "skipped: outside time range"
+                finishCycle("skipped: outside time range")
                 logger.info("PortJob id=${job.id} skipped - outside time range")
                 return
             }
 
             val conditions = PortJobConditionParser.parse(job.description)
             if (conditions.isEmpty()) {
-                currentState = "skipped: no port conditions in description"
+                finishCycle("skipped: no port conditions in description")
                 logger.warn(
                     "PortJob id=${job.id} skipped - description must contain conditions like port,D6,0 or port,D6,0|PALAlle",
                 )
                 return
             }
 
-            val device = job.device
+            val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
             if (device == null) {
-                currentState = "error: job device missing"
+                finishCycle("error: job device missing")
                 logger.error("PortJob id=${job.id} failed - job device not configured")
                 return
             }
+            job.device = device
 
-            currentState = "read port status ${device.name ?: device.ip}"
+            currentState = "read port status ${device.name ?: device.ip} dev#${device.id} ip=${device.ip}"
+            logger.info(
+                "PortJob id=${job.id} reading port status dev#${device.id} ip=${device.ip} url=http://${device.ip}/",
+            )
             val status = portStatusReader.readPortStatus(device)
             if (!status.success) {
-                currentState = "error: ${status.error}"
+                finishCycle("error: ${status.error}")
                 logger.warn("PortJob id=${job.id} failed reading port status: ${status.error}")
                 return
             }
@@ -92,8 +98,30 @@ class PortJobWorker(
                 return
             }
 
-            currentState = "running ports"
-            JobPortSupport.runPorts(job.id, enabledPorts, portRunner, { isActive() }) { currentState = it }
+            enabledPorts.forEach { port ->
+                JobDeviceResolver.resolve(deviceService, port.device, port.device_id)?.let { target ->
+                    port.device = target
+                    port.device_id = target.id
+                }
+            }
+
+            val simultaneous = PortJobModeParser.isSimultaneousPorts(job.description, conditions)
+            currentState = if (simultaneous) "running ports (multi)" else "running ports"
+            if (simultaneous) {
+                logger.info(
+                    "PortJob id=${job.id} simultaneous port mode - fire all ports, " +
+                        "job runtime=${job.runtime ?: 0}s waittime=${job.waittime ?: 0}s",
+                )
+            }
+            JobPortSupport.runPorts(
+                jobId = job.id,
+                ports = enabledPorts,
+                portRunner = portRunner,
+                shouldContinue = { isActive() },
+                waitLocally = !simultaneous,
+                usePortDeviceTiming = !simultaneous,
+                onStateChange = { currentState = it },
+            )
             finishCycle("completed: port conditions matched, ports executed")
             logger.info("PortJob id=${job.id} completed - ports executed")
         } catch (e: InterruptedException) {

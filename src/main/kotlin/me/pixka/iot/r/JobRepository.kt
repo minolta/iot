@@ -14,6 +14,19 @@ interface JobRepository : JpaRepository<Job, Long> {
 
     fun findByJobtype_nameAndEnableOrderByPriorityDescIdAsc(jobTypeName: String, enable: Boolean): List<Job>
 
+    @Query(
+        """
+        from Job j
+        where lower(replace(j.jobtype.name, ' ', '')) = lower(replace(?1, ' ', ''))
+          and j.enable = ?2
+        order by j.priority desc, j.id
+        """,
+    )
+    fun findByJobtypeNameNormalizedAndEnableOrderByPriorityDescIdAsc(
+        jobTypeName: String,
+        enable: Boolean,
+    ): List<Job>
+
     fun findByDevice_idAndNameIgnoreCase(deviceId: Long, name: String): Job?
 
     @Query(

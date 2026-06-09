@@ -1,24 +1,32 @@
 package me.pixka.iot.s
 
+import me.pixka.iot.config.JobLogProperties
 import me.pixka.iot.d.JobLog
 import me.pixka.iot.o.JobLogCountResult
-import me.pixka.iot.r.JobLogRepository
-import org.springframework.data.domain.PageRequest
 import org.springframework.stereotype.Service
-import org.springframework.transaction.annotation.Transactional
 import java.util.Date
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.ConcurrentLinkedDeque
+import java.util.concurrent.atomic.AtomicLong
 
 @Service
 class JobLogService(
-    private val repo: JobLogRepository,
-    private val jobRepository: me.pixka.iot.r.JobRepository,
+    private val jobResolver: JobResolver,
+    properties: JobLogProperties,
 ) {
+    private val maxPerJob: Int = properties.maxPerJob.coerceAtLeast(1)
+    private val maxTotal: Int = properties.maxTotal.coerceAtLeast(maxPerJob)
+    private val nextId = AtomicLong(1)
+    private val logsById = ConcurrentHashMap<Long, JobLog>()
+    private val logsByJob = ConcurrentHashMap<Long, ConcurrentLinkedDeque<JobLog>>()
+
     fun append(jobId: Long, level: String, message: String, state: String? = null): JobLog? {
-        val job = jobRepository.findById(jobId).orElse(null) ?: return null
+        val job = jobResolver.resolve(jobId) ?: return null
         if (job.enable_logs != true) {
             return null
         }
         val entry = JobLog(
+            id = nextId.getAndIncrement(),
             job = job,
             job_id = jobId,
             level = level.trim().uppercase(),
@@ -26,69 +34,138 @@ class JobLogService(
             state = state?.trim()?.takeIf { it.isNotEmpty() },
             logtime = Date(),
         )
-        return repo.saveAndFlush(entry)
+        logsById[entry.id] = entry
+        logsByJob.computeIfAbsent(jobId) { ConcurrentLinkedDeque() }.addLast(entry)
+        trimAfterAppend(jobId)
+        return entry
     }
 
-    fun find(id: Long): JobLog? = repo.findById(id).orElse(null)
+    fun find(id: Long): JobLog? = logsById[id]
 
-    fun findByJob(jobId: Long, page: Long?, limit: Long?): List<JobLog> {
-        val pageNumber = page ?: 0
-        val pageSize = limit ?: 50
-        return repo.findByJob_idOrderByLogtimeDesc(jobId, PageRequest.of(pageNumber.toInt(), pageSize.toInt()))
-    }
+    fun findByJob(jobId: Long, page: Long?, limit: Long?): List<JobLog> =
+        paginate(sortedDesc(logsByJob[jobId].orEmpty()), page, limit)
 
     fun findByJobAndDateRange(jobId: Long?, start: Date, end: Date): List<JobLog> =
-        repo.findByJobAndDateRange(jobId, start, end)
+        sortedDesc(filterEntries(jobId) { it.inDateRange(start, end) })
 
     fun search(jobId: Long?, search: String, level: String?, page: Long?, limit: Long?): List<JobLog> {
-        val pageNumber = page ?: 0
-        val pageSize = limit ?: 50
-        val pageable = PageRequest.of(pageNumber.toInt(), pageSize.toInt())
         val trimmedLevel = level?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
         val trimmedSearch = search.trim()
-        return when {
+        val filtered = when {
             trimmedLevel != null && trimmedSearch.isEmpty() ->
-                repo.findByJobAndLevel(jobId, trimmedLevel, pageable)
+                filterEntries(jobId) { it.matchesLevel(trimmedLevel) }
             trimmedSearch.isNotEmpty() ->
-                repo.search(jobId, trimmedSearch, pageable)
-            else ->
-                if (jobId != null) {
-                    repo.findByJob_idOrderByLogtimeDesc(jobId, pageable)
-                } else {
-                    repo.findByJobAndLevel(null, null, pageable)
-                }
+                filterEntries(jobId) { it.matchesSearch(trimmedSearch) }
+            else -> filterEntries(jobId) { true }
         }
+        return paginate(sortedDesc(filtered), page, limit)
     }
 
-    @Transactional
     fun deleteByJobId(jobId: Long) {
-        repo.deleteByJob_id(jobId)
+        logsByJob.remove(jobId)?.forEach { logsById.remove(it.id) }
     }
 
-    @Transactional
     fun deleteByJobAndDateRange(jobId: Long, start: Date, end: Date): Int {
         if (start.after(end)) {
             throw IllegalArgumentException("Start date must be before end date")
         }
-        return repo.deleteByJobAndDateRange(jobId, start, end)
+        val jobLogs = logsByJob[jobId] ?: return 0
+        val toRemove = jobLogs.filter { it.inDateRange(start, end) }
+        toRemove.forEach { removeEntry(it) }
+        if (jobLogs.isEmpty()) {
+            logsByJob.remove(jobId, jobLogs)
+        }
+        return toRemove.size
     }
 
     fun countByJobAndDateRange(jobId: Long?, start: Date, end: Date): Long =
-        repo.countByDateRange(jobId, start, end)
+        filterEntries(jobId) { it.inDateRange(start, end) }.size.toLong()
 
     fun count(jobId: Long?, search: String, level: String?, start: Date?, end: Date?): JobLogCountResult {
-        val total = if (jobId != null) repo.countByJob_id(jobId) else repo.count()
+        val total = if (jobId != null) {
+            logsByJob[jobId]?.size?.toLong() ?: 0L
+        } else {
+            logsById.size.toLong()
+        }
         val trimmedLevel = level?.trim()?.uppercase()?.takeIf { it.isNotEmpty() }
         val trimmedSearch = search.trim()
         val matching = when {
             start != null && end != null ->
                 countByJobAndDateRange(jobId, start, end)
             trimmedLevel != null && trimmedSearch.isEmpty() ->
-                repo.countByJobAndLevel(jobId, trimmedLevel)
+                filterEntries(jobId) { it.matchesLevel(trimmedLevel) }.size.toLong()
             trimmedSearch.isNotEmpty() ->
-                repo.countSearch(jobId, trimmedSearch)
+                filterEntries(jobId) { it.matchesSearch(trimmedSearch) }.size.toLong()
             else -> total
         }
         return JobLogCountResult(total = total, matching = matching)
+    }
+
+    private fun trimAfterAppend(jobId: Long) {
+        val jobLogs = logsByJob[jobId] ?: return
+        while (jobLogs.size > maxPerJob) {
+            val removed = jobLogs.pollFirst() ?: break
+            logsById.remove(removed.id)
+        }
+        while (logsById.size > maxTotal) {
+            evictOldest() ?: break
+        }
+    }
+
+    private fun evictOldest(): JobLog? {
+        var oldest: JobLog? = null
+        for (deque in logsByJob.values) {
+            val candidate = deque.peekFirst() ?: continue
+            if (oldest == null || candidate.logtime!!.before(oldest.logtime)) {
+                oldest = candidate
+            }
+        }
+        oldest?.let { removeEntry(it) }
+        return oldest
+    }
+
+    private fun removeEntry(entry: JobLog) {
+        logsById.remove(entry.id)
+        entry.job_id?.let { jobId ->
+            logsByJob[jobId]?.remove(entry)
+            if (logsByJob[jobId].isNullOrEmpty()) {
+                logsByJob.remove(jobId)
+            }
+        }
+    }
+
+    private fun filterEntries(jobId: Long?, predicate: (JobLog) -> Boolean): List<JobLog> =
+        if (jobId != null) {
+            logsByJob[jobId].orEmpty().filter(predicate)
+        } else {
+            logsById.values.filter(predicate)
+        }
+
+    private fun sortedDesc(entries: Collection<JobLog>): List<JobLog> =
+        entries.sortedByDescending { it.logtime?.time ?: 0L }
+
+    private fun paginate(entries: List<JobLog>, page: Long?, limit: Long?): List<JobLog> {
+        val pageNumber = (page ?: 0).toInt().coerceAtLeast(0)
+        val pageSize = (limit ?: 50).toInt().coerceAtLeast(1)
+        val from = pageNumber * pageSize
+        if (from >= entries.size) {
+            return emptyList()
+        }
+        return entries.subList(from, minOf(from + pageSize, entries.size))
+    }
+
+    private fun JobLog.inDateRange(start: Date, end: Date): Boolean {
+        val time = logtime ?: return false
+        return !time.before(start) && !time.after(end)
+    }
+
+    private fun JobLog.matchesLevel(level: String): Boolean =
+        this.level?.equals(level, ignoreCase = true) == true
+
+    private fun JobLog.matchesSearch(term: String): Boolean {
+        val needle = term.lowercase()
+        return message?.lowercase()?.contains(needle) == true ||
+            state?.lowercase()?.contains(needle) == true ||
+            level?.lowercase()?.contains(needle) == true
     }
 }

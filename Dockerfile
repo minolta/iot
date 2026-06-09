@@ -38,6 +38,7 @@ RUN chown appuser:appuser /app/app.jar \
 EXPOSE 8080
 
 ENV JAVA_OPTS="" \
+    SPRING_PROFILES_ACTIVE="prod" \
     SPRING_DATASOURCE_URL="jdbc:h2:file:/app/data/iot;IGNORECASE=TRUE" \
     LOGGING_FILE_NAME="/app/logs/iot.log" \
     IOT_SEED_TEST_DATA="false" \

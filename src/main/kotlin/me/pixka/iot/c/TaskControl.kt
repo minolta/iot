@@ -9,6 +9,7 @@ import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
 import org.springframework.web.bind.annotation.RequestMapping
+import org.springframework.web.bind.annotation.RequestParam
 import org.springframework.web.bind.annotation.RestController
 import org.springframework.web.server.ResponseStatusException
 
@@ -18,7 +19,8 @@ class TaskControl(private val service: TaskService) {
 
     @CrossOrigin
     @GetMapping("/running")
-    fun running(): RunningTasksResponse = service.runningTasksResponse()
+    fun running(@RequestParam(required = false) jobType: String?): RunningTasksResponse =
+        service.runningTasksResponse(jobType)
 
     @CrossOrigin
     @PostMapping("/kill/{jobId}")
