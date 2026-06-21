@@ -59,6 +59,14 @@ class LoggingJobWorker(
 
         try {
             delegate.run()
+        } catch (e: InterruptedException) {
+            Thread.currentThread().interrupt()
+            jobLogService.append(
+                jobId,
+                LEVEL_ERROR,
+                e.message ?: "Job interrupted",
+                delegate.state(),
+            )
         } catch (e: Exception) {
             jobLogService.append(
                 jobId,
@@ -66,8 +74,8 @@ class LoggingJobWorker(
                 e.message ?: "Job failed",
                 delegate.state(),
             )
-            throw e
         } finally {
+            delegate.setRun(false)
             monitor.interrupt()
             try {
                 monitor.join(1000)

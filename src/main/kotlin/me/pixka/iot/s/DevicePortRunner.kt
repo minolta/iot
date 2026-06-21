@@ -19,19 +19,18 @@ class DevicePortRunner {
         }
 
         val value = target.resolveValue()
-        val delay = if (usePortTiming) target.runtime ?: 0L else 0L
-        val wait = if (usePortTiming) target.waittime ?: 0L else 0L
-        val url = buildRunUrl(ip, port, value, delay, wait)
-
+        val delay = deviceDelaySec(target.runtime)
+        val wait = if (usePortTiming) target.waittime?.coerceAtLeast(0) ?: 0L else 0L
+        val url = buildGpioRunUrl(ip, port, value, delay, wait)
         return try {
             restClient.get().uri(url).retrieve().toBodilessEntity()
             logger.info(
-                "Ran port $port=$value on ${device.name ?: device.mac ?: ip} " +
-                    "runtime=${delay}s wait=${wait}s timing=${if (usePortTiming) "port" else "job"}",
+                "Ran GPIO port=$port value=$value on ${device.name ?: device.mac ?: ip} " +
+                    "delay=${delay}s wait=${wait}s url=$url",
             )
             true
         } catch (e: Exception) {
-            logger.error("Failed port $port on $ip: ${e.message}")
+            logger.error("Failed GPIO port $port on $ip url=$url: ${e.message}")
             false
         }
     }
@@ -41,6 +40,7 @@ class DevicePortRunner {
         portKey: String,
         value: Int = 1,
         delaySec: Long = 0L,
+        waitSec: Long = 0L,
         deviceLabel: String? = null,
     ): Boolean {
         val host = ip.trim()
@@ -53,15 +53,16 @@ class DevicePortRunner {
             logger.warn("Skip direct port run on $host: missing port key")
             return false
         }
-        val url = buildDirectRunUrl(host, key, value, delaySec)
+        val url = buildDirectRunUrl(host, key, value, delaySec, waitSec)
         return try {
             restClient.get().uri(url).retrieve().toBodilessEntity()
             logger.info(
-                "Ran direct port $key=$value on ${deviceLabel ?: host} delay=${delaySec}s url=$url",
+                "Ran direct port $key=$value on ${deviceLabel ?: host} " +
+                    "delay=${delaySec}s wait=${waitSec}s url=$url",
             )
             true
         } catch (e: Exception) {
-            logger.error("Failed direct port $key on $host: ${e.message}")
+            logger.error("Failed direct port $key on $host url=$url: ${e.message}")
             false
         }
     }
@@ -69,13 +70,25 @@ class DevicePortRunner {
     companion object {
         private val logger = LoggerFactory.getLogger(DevicePortRunner::class.java)
 
-        fun buildRunUrl(ip: String, port: String, value: Int, delay: Long, wait: Long = 0L): String {
-            val base = "http://$ip/run?value=$value&delay=$delay&port=$port"
+        /** GPIO port runtime (seconds) sent as device URL delay=. */
+        fun deviceDelaySec(runtime: Long?): Long = runtime?.coerceAtLeast(0) ?: 0L
+
+        /** GPIO URL: http://ip/run?port=D5&value=1&delay=200 — value=logic, delay=runtime */
+        fun buildGpioRunUrl(ip: String, port: String, value: Int, delay: Long, wait: Long = 0L): String {
+            val portName = port.trim()
+            val base = "http://$ip/run?port=$portName&value=$value&delay=$delay"
             return if (wait > 0) "$base&wait=$wait" else base
         }
 
-        /** Legacy device URL: http://ip/run?d5=1&delay=60 */
-        fun buildDirectRunUrl(ip: String, portKey: String, value: Int, delay: Long): String =
-            "http://$ip/run?$portKey=$value&delay=$delay"
+        /** Legacy pump URL: http://ip/run?d5=1&delay=60 */
+        fun buildDirectRunUrl(ip: String, portKey: String, value: Int, delay: Long, wait: Long = 0L): String {
+            val key = portKey.trim().lowercase()
+            val base = "http://$ip/run?$key=$value&delay=$delay"
+            return if (wait > 0) "$base&wait=$wait" else base
+        }
+
+        @Deprecated("Use buildGpioRunUrl for GPIO; buildDirectRunUrl for legacy pumps")
+        fun buildRunUrl(ip: String, port: String, value: Int, delay: Long, wait: Long = 0L): String =
+            buildGpioRunUrl(ip, port, value, delay, wait)
     }
 }

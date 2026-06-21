@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 class ReadPressureJobRunner(
     private val taskService: TaskService,
 ) {
-    @Scheduled(fixedDelay = 5_000, initialDelay = 5_000)
+    @Scheduled(fixedDelay = 1_000, initialDelay = 5_000)
     fun runReadPressureJobs() {
         val started = taskService.loadAndRunReadPressureJobs()
         if (started > 0) {

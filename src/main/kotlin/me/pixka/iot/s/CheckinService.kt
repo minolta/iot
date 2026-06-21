@@ -30,13 +30,7 @@ class CheckinService(
             device = deviceService.findOrCreate(mac)
         }
 
-        if (!request.name.isNullOrBlank()) {
-            device.name = request.name
-        }
-        if (!request.code.isNullOrBlank()) {
-            device.code = request.code
-        }
-
+        // Keep name/code from database (UI); check-in only updates IP, version, uptime.
         device = deviceService.updateFromCheckin(device, ip, request.version, request.uptime)
         saveCheckin(device, ip, request.uptime, request.version)
         return device

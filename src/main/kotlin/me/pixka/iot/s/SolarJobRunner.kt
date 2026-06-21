@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 class SolarJobRunner(
     private val taskService: TaskService,
 ) {
-    @Scheduled(fixedDelay = 5_000, initialDelay = 8_000)
+    @Scheduled(fixedDelay = 1_000, initialDelay = 8_000)
     fun runSolarJobs() {
         val started = taskService.loadAndRunSolarJobs()
         if (started > 0) {

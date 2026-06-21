@@ -33,3 +33,6 @@ build/
 .vscode/
 logs/
 api.tar
+data/iot.lock.db
+data/iot.lock.db
+data/iot.mv.db

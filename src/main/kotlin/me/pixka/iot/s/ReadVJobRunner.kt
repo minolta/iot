@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 class ReadVJobRunner(
     private val taskService: TaskService,
 ) {
-    @Scheduled(fixedDelay = 5_000, initialDelay = 4_500)
+    @Scheduled(fixedDelay = 1_000, initialDelay = 4_500)
     fun runReadVJobs() {
         val started = taskService.loadAndRunReadVJobs()
         if (started > 0) {

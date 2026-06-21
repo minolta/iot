@@ -9,7 +9,7 @@ class SolarCheckJobRunner(
     private val taskService: TaskService,
     private val checkTimeService: CheckTimeService,
 ) {
-    @Scheduled(fixedDelay = 5_000, initialDelay = 7_000)
+    @Scheduled(fixedDelay = 1_000, initialDelay = 7_000)
     fun runSolarCheckJobs() {
         val jobs = taskService.loadSolarCheckJobs()
         if (jobs.isEmpty()) {

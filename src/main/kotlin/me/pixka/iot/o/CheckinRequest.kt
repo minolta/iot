@@ -13,5 +13,13 @@ class CheckinRequest(
     var uptime: Long? = null,
     var device: Device? = null,
 ) {
-    override fun toString(): String = "CheckinRequest(mac=$mac, ip=$ip, uptime=$uptime)"
+    fun resolvedName(): String? =
+        name?.trim()?.takeIf { it.isNotEmpty() }
+            ?: device?.name?.trim()?.takeIf { it.isNotEmpty() }
+
+    fun resolvedCode(): String? =
+        code?.trim()?.takeIf { it.isNotEmpty() }
+            ?: device?.code?.trim()?.takeIf { it.isNotEmpty() }
+
+    override fun toString(): String = "CheckinRequest(mac=$mac, ip=$ip, name=$name, uptime=$uptime)"
 }

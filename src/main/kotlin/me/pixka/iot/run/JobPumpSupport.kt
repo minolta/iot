@@ -3,6 +3,7 @@ package me.pixka.iot.run
 import me.pixka.iot.d.JobPump
 import me.pixka.iot.s.DevicePortRunner
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicReference
 
 internal object JobPumpSupport {
     private val logger = LoggerFactory.getLogger(JobPumpSupport::class.java)
@@ -20,10 +21,20 @@ internal object JobPumpSupport {
         if (simultaneous || pumps.size > 1) {
             onStateChange("running pumps (multi) count=${pumps.size}")
             logger.info("Job id=$jobId firing ${pumps.size} pump(s) in parallel simultaneous=$simultaneous")
+            val failure = AtomicReference<Exception?>(null)
             val threads = pumps.mapNotNull { target ->
                 if (!shouldContinue()) return@mapNotNull null
                 buildPumpCall(jobId, target, portRunner, simultaneous, onStateChange)?.let { call ->
-                    Thread.ofVirtual().name("job-$jobId-pump-${target.port}").start(call)
+                    Thread.ofVirtual().name("job-$jobId-pump-${target.port}").start {
+                        try {
+                            call()
+                        } catch (e: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            failure.compareAndSet(null, e)
+                        } catch (e: Exception) {
+                            failure.compareAndSet(null, e)
+                        }
+                    }
                 }
             }
             threads.forEach { thread ->
@@ -35,6 +46,7 @@ internal object JobPumpSupport {
                     return
                 }
             }
+            failure.get()?.let { throw it }
             return
         }
 

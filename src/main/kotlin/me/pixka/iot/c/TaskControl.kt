@@ -1,5 +1,6 @@
 package me.pixka.iot.c
 
+import me.pixka.iot.o.DirectRunResponse
 import me.pixka.iot.o.KillTaskResponse
 import me.pixka.iot.o.RunningTasksResponse
 import me.pixka.iot.s.TaskService
@@ -21,6 +22,22 @@ class TaskControl(private val service: TaskService) {
     @GetMapping("/running")
     fun running(@RequestParam(required = false) jobType: String?): RunningTasksResponse =
         service.runningTasksResponse(jobType)
+
+    @CrossOrigin
+    @PostMapping("/directrun/{jobId}")
+    fun directRun(@PathVariable jobId: Long): DirectRunResponse {
+        val result = service.directRunJob(jobId)
+        if (!result.started) {
+            val status =
+                if (result.message?.contains("not found", ignoreCase = true) == true) {
+                    HttpStatus.NOT_FOUND
+                } else {
+                    HttpStatus.CONFLICT
+                }
+            throw ResponseStatusException(status, result.message ?: "Could not start direct run")
+        }
+        return result
+    }
 
     @CrossOrigin
     @PostMapping("/kill/{jobId}")

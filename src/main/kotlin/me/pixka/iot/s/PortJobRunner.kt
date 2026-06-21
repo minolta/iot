@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 class PortJobRunner(
     private val taskService: TaskService,
 ) {
-    @Scheduled(fixedDelay = 5_000, initialDelay = 6_000)
+    @Scheduled(fixedDelay = 1_000, initialDelay = 6_000)
     fun runPortJobs() {
         val started = taskService.loadAndRunPortJobs()
         if (started > 0) {

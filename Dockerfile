@@ -22,15 +22,15 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends gosu \
     && rm -rf /var/lib/apt/lists/* \
     && useradd --system --uid 1001 --create-home appuser \
-    && mkdir -p /app/data /app/logs /app/ipt \
+    && mkdir -p /app/data /app/logs /app/fw /app/ipt \
     && chown -R appuser:appuser /app
 
 COPY --from=build /app/target/iot-*.jar /app/app.jar
 RUN chown appuser:appuser /app/app.jar \
     && printf '%s\n' \
         '#!/bin/sh' \
-        'mkdir -p /app/data /app/logs' \
-        'chown -R appuser:appuser /app/data /app/logs 2>/dev/null || true' \
+        'mkdir -p /app/data /app/logs /app/fw' \
+        'chown -R appuser:appuser /app/data /app/logs /app/fw 2>/dev/null || true' \
         'exec gosu appuser:appuser java ${JAVA_OPTS} -jar /app/app.jar' \
         > /docker-entrypoint.sh \
     && chmod +x /docker-entrypoint.sh

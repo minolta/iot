@@ -9,6 +9,7 @@ import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DeviceSensorReader
 import me.pixka.iot.s.DeviceService
+import me.pixka.iot.s.JobLogService
 import org.slf4j.LoggerFactory
 import java.util.Date
 
@@ -19,6 +20,7 @@ class HumidityJobWorker(
     private val sensors: List<JobSensor> = emptyList(),
     private val checkTimeService: CheckTimeService,
     private val deviceService: DeviceService,
+    private val jobLogService: JobLogService,
     private val portRunner: DevicePortRunner? = null,
     private val sensorReader: DeviceSensorReader? = null,
 ) : JobRunInterface {
@@ -26,9 +28,10 @@ class HumidityJobWorker(
     private var startTime: Date? = null
     private var currentState: String? = null
     private val sensorResults = mutableListOf<SensorReadResult>()
+    private val jobLog = JobRunLogger(job, jobLogService, logger)
     private val activeCheck = ScheduledJobActive(job, checkTimeService, { running }) {
         currentState = "stopped: outside time range"
-        logger.info("Humidity job id=${job.id} stopped - outside time range")
+        jobLog.info("Humidity job id=${job.id} stopped - outside time range", currentState)
     }
 
     override fun getJobId(): Long = job.id
@@ -52,33 +55,34 @@ class HumidityJobWorker(
         startTime = Date()
         try {
             currentState = "started"
-            logger.info("Humidity job id=${job.id} name=${job.name}")
+            jobLog.info("Humidity job id=${job.id} name=${job.name}", currentState)
 
             if (!checkTimeService.checkTime(job)) {
                 currentState = "skipped: outside time range"
-                logger.info("Humidity job id=${job.id} skipped - outside time range")
+                jobLog.info("Humidity job id=${job.id} skipped - outside time range", currentState)
                 return
             }
 
             val enabledSensors = sensors.filter { it.enable != false }
             if (enabledSensors.isEmpty()) {
                 currentState = "skipped: no sensors"
-                logger.warn("Humidity job id=${job.id} skipped - no enabled sensors")
+                jobLog.warn("Humidity job id=${job.id} skipped - no enabled sensors", currentState)
                 return
             }
 
             if (sensorReader == null) {
                 currentState = "error: sensor reader missing"
-                logger.error("Humidity job id=${job.id} failed - sensor reader not configured")
+                jobLog.error("Humidity job id=${job.id} failed - sensor reader not configured", currentState)
                 return
             }
 
             val humidityInRange = readHumidityAndCheckRange(enabledSensors)
             if (!humidityInRange) {
                 finishCycle("completed: humidity out of range, pump skipped")
-                logger.info(
+                jobLog.info(
                     "Humidity job id=${job.id} finished - humidity outside range " +
                         "hlow=${job.hlow} hhigh=${job.hhigh}, pump not run",
+                    currentState,
                 )
                 return
             }
@@ -86,7 +90,7 @@ class HumidityJobWorker(
             val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
             if (device == null) {
                 finishCycle("error: job device missing")
-                logger.error("Humidity job id=${job.id} failed - job device not configured")
+                jobLog.error("Humidity job id=${job.id} failed - job device not configured", currentState)
                 return
             }
             job.device = device
@@ -95,7 +99,7 @@ class HumidityJobWorker(
             val enabledPorts = ports.filter { it.enable != false }
             if (enabledPumps.isEmpty() && enabledPorts.isEmpty()) {
                 finishCycle("completed: humidity in range, no pumps or ports configured")
-                logger.info("Humidity job id=${job.id} humidity in range but no pumps or ports configured")
+                jobLog.info("Humidity job id=${job.id} humidity in range but no pumps or ports configured", currentState)
                 return
             }
 
@@ -111,18 +115,23 @@ class HumidityJobWorker(
                 }
                 currentState = if (pumpSimultaneous) "running pumps (multi)" else "running pumps"
                 if (pumpSimultaneous) {
-                    logger.info(
+                    jobLog.info(
                         "Humidity job id=${job.id} simultaneous pump mode - fire all pumps, " +
                             "gpioPerPortRuntime=${!portSimultaneous}",
+                        currentState,
                     )
                 }
+                logPumpTargets(enabledPumps, pumpSimultaneous)
                 JobPumpSupport.runPumps(
                     jobId = job.id,
                     pumps = enabledPumps,
                     portRunner = portRunner,
                     shouldContinue = { isActive() },
                     simultaneous = pumpSimultaneous,
-                    onStateChange = { currentState = it },
+                    onStateChange = { phase ->
+                        currentState = phase
+                        jobLog.info("Humidity job id=${job.id} pump $phase", phase)
+                    },
                 )
             }
 
@@ -135,11 +144,13 @@ class HumidityJobWorker(
                 }
                 currentState = if (portSimultaneous) "running ports (multi)" else "running ports"
                 if (portSimultaneous) {
-                    logger.info(
+                    jobLog.info(
                         "Humidity job id=${job.id} simultaneous GPIO mode - fire all ports, " +
                             "job runtime=${job.runtime ?: 0}s waittime=${job.waittime ?: 0}s",
+                        currentState,
                     )
                 }
+                logGpioTargets(enabledPorts, portSimultaneous)
                 JobPortSupport.runPorts(
                     jobId = job.id,
                     ports = enabledPorts,
@@ -147,19 +158,23 @@ class HumidityJobWorker(
                     shouldContinue = { isActive() },
                     waitLocally = !portSimultaneous,
                     usePortDeviceTiming = !portSimultaneous,
-                    onStateChange = { currentState = it },
+                    simultaneous = portSimultaneous,
+                    onStateChange = { phase ->
+                        currentState = phase
+                        jobLog.info("Humidity job id=${job.id} GPIO $phase", phase)
+                    },
                 )
             }
 
             finishCycle("completed: humidity in range, pumps executed")
-            logger.info("Humidity job id=${job.id} completed - pumps/ports executed")
+            jobLog.info("Humidity job id=${job.id} completed - pumps/ports executed", currentState)
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
             currentState = "interrupted"
-            logger.warn("Humidity job id=${job.id} interrupted")
+            jobLog.warn("Humidity job id=${job.id} interrupted", currentState)
         } catch (e: Exception) {
             currentState = "error: ${e.message}"
-            logger.error("Humidity job id=${job.id} failed: ${e.message}")
+            jobLog.error("Humidity job id=${job.id} failed: ${e.message}", currentState)
         } finally {
             running = false
         }
@@ -187,9 +202,66 @@ class HumidityJobWorker(
     private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun finishCycle(finalState: String) {
-        JobWorkerSupport.finishCycle(job, { currentState = it }) { isActive() }
+        JobWorkerSupport.finishCycle(job, { phase ->
+            currentState = phase
+            jobLog.info("Humidity job id=${job.id} $phase", phase)
+        }) { isActive() }
         if (isActive()) {
             currentState = finalState
+        }
+    }
+
+    private fun sensorLabel(target: JobSensor): String =
+        target.name ?: target.device?.name ?: target.device_id?.toString() ?: "sensor"
+
+    private fun sensorUrl(target: JobSensor): String {
+        val ip = target.device?.ip?.trim().orEmpty()
+        if (ip.isEmpty()) return "missing-ip"
+        val path = target.readPath?.trim()?.takeIf { it.isNotEmpty() } ?: "/"
+        return "http://$ip$path"
+    }
+
+    private fun logPumpTargets(pumps: List<JobPump>, simultaneous: Boolean) {
+        jobLog.info("Humidity job id=${job.id} calling ${pumps.size} pump target(s) simultaneous=$simultaneous")
+        pumps.forEach { pump ->
+            val ip = pump.device?.ip?.trim().orEmpty()
+            val portKey = pump.port?.trim().orEmpty()
+            val delay = JobPumpTimingSupport.deviceDelaySec(pump.runtime, simultaneous)
+            val url =
+                if (ip.isNotEmpty() && portKey.isNotEmpty()) {
+                    DevicePortRunner.buildDirectRunUrl(ip, portKey, pump.value ?: 1, delay)
+                } else {
+                    "missing-ip-or-port"
+                }
+            val state = "pump $portKey=${pump.value ?: 1} ip=$ip"
+            jobLog.info(
+                "Humidity job id=${job.id} pump target port=$portKey=${pump.value ?: 1} " +
+                    "dev#${pump.device_id} device=${pump.device?.name ?: "?"} ip=$ip url=$url",
+                state,
+            )
+        }
+    }
+
+    private fun logGpioTargets(ports: List<JobPort>, simultaneous: Boolean) {
+        jobLog.info("Humidity job id=${job.id} calling ${ports.size} GPIO target(s) simultaneous=$simultaneous")
+        ports.forEach { port ->
+            val ip = port.device?.ip?.trim().orEmpty()
+            val portName = port.port?.trim().orEmpty()
+            val value = port.resolveValue()
+            val delay = DevicePortRunner.deviceDelaySec(port.runtime)
+            val wait = if (simultaneous) 0L else port.waittime?.coerceAtLeast(0) ?: 0L
+            val url =
+                if (ip.isNotEmpty() && portName.isNotEmpty()) {
+                    DevicePortRunner.buildGpioRunUrl(ip, portName, value, delay, wait)
+                } else {
+                    "missing-ip-or-port"
+                }
+            val state = "GPIO $portName=$value ip=$ip"
+            jobLog.info(
+                "Humidity job id=${job.id} GPIO target port=$portName=$value " +
+                    "dev#${port.device_id} device=${port.device?.name ?: "?"} ip=$ip url=$url",
+                state,
+            )
         }
     }
 
@@ -198,32 +270,46 @@ class HumidityJobWorker(
 
         enabledSensors.forEach { target ->
             if (!isActive()) return humidityInRange
-            currentState = "read humidity ${target.name ?: target.device?.name ?: target.device_id}"
+            val label = sensorLabel(target)
+            val url = sensorUrl(target)
+            currentState = "read humidity $label ip=${target.device?.ip ?: "?"}"
+            jobLog.info(
+                "Humidity job id=${job.id} calling sensor $label dev#${target.device_id} " +
+                    "device=${target.device?.name ?: "?"} url=$url",
+                currentState,
+            )
             val result = sensorReader!!.readSensor(target)
             sensorResults.add(result)
 
             if (!result.success) {
-                logger.warn(
-                    "Humidity job id=${job.id} failed reading sensor " +
-                        "${target.name ?: target.device?.name}: ${result.error}",
+                jobLog.warn(
+                    "Humidity job id=${job.id} sensor $label failed dev#${target.device_id} " +
+                        "url=$url error=${result.error}",
+                    currentState,
                 )
                 return@forEach
             }
 
             val humidity = result.h?.toDouble()
             if (humidity == null) {
-                logger.warn(
-                    "Humidity job id=${job.id} sensor ${target.name ?: target.device?.name} returned no humidity value",
+                jobLog.warn(
+                    "Humidity job id=${job.id} sensor $label dev#${target.device_id} url=$url " +
+                        "returned no humidity value",
+                    currentState,
                 )
                 return@forEach
             }
 
-            logger.info(
-                "Humidity job id=${job.id} sensor ${target.name ?: target.device?.name}: h=$humidity " +
-                    "range=${job.hlow}-${job.hhigh}",
+            val inRange = isHumidityInRange(humidity)
+            val resultState = "sensor $label h=$humidity inRange=$inRange"
+            currentState = resultState
+            jobLog.info(
+                "Humidity job id=${job.id} sensor $label dev#${target.device_id} url=$url " +
+                    "h=$humidity range=${job.hlow}-${job.hhigh} inRange=$inRange",
+                resultState,
             )
 
-            if (isHumidityInRange(humidity)) {
+            if (inRange) {
                 humidityInRange = true
             }
         }
@@ -254,4 +340,4 @@ class HumidityJobWorker(
         val JOB_TYPE_NAMES = setOf("humidity", "runhbyd1", "readhumidity")
     }
 }
-
+

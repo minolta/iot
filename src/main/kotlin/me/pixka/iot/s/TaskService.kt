@@ -4,11 +4,14 @@ import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobPort
 import me.pixka.iot.d.JobPump
 import me.pixka.iot.d.JobSensor
+import me.pixka.iot.run.LoggingJobWorker
 import me.pixka.iot.run.JobDeviceResolver
 import me.pixka.iot.run.JobTypeNames
+import me.pixka.iot.o.DirectRunResponse
 import me.pixka.iot.o.HeapMemoryInfo
 import me.pixka.iot.o.RunningTaskDto
 import me.pixka.iot.o.RunningTasksResponse
+import me.pixka.iot.run.DirectRunJobWorker
 import me.pixka.iot.run.HumidityJobWorker
 import me.pixka.iot.run.JobRunInterface
 import me.pixka.iot.run.JobWorkerFactory
@@ -24,6 +27,7 @@ import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
 import jakarta.annotation.PreDestroy
 import java.lang.management.ManagementFactory
+import java.util.Date
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.ExecutorService
@@ -44,9 +48,12 @@ class TaskService(
     private val devicePortRunner: DevicePortRunner,
     private val deviceSensorReader: DeviceSensorReader,
     private val jobWorkerFactory: JobWorkerFactory,
+    private val jobLogService: JobLogService,
 ) {
     private val runningList = CopyOnWriteArrayList<JobRunInterface>()
     private val futures = ConcurrentHashMap<Long, Future<*>>()
+    private val queuedAt = ConcurrentHashMap<Long, Date>()
+    private val finishedAt = ConcurrentHashMap<Long, Long>()
     private val jobRunMonitors = ConcurrentHashMap<Long, ReentrantLock>()
     private val jobRunConditions = ConcurrentHashMap<Long, Condition>()
     private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
@@ -69,25 +76,7 @@ class TaskService(
                 logger.debug("Job ${worker.getJobId()} blocked - group has another active job")
                 false
             } else {
-                pruneFinishedWorkers(worker.getJobId())
-                runningList.add(worker)
-                val jobId = worker.getJobId()
-                val lock = jobRunLock(jobId)
-                val future = executor.submit {
-                    try {
-                        worker.run()
-                    } finally {
-                        lock.lock()
-                        try {
-                            jobRunCondition(jobId).signalAll()
-                        } finally {
-                            lock.unlock()
-                        }
-                    }
-                }
-                futures[jobId] = future
-                logger.debug("Started job $jobId, buffer size ${runningList.size}")
-                true
+                startWorker(worker)
             }
         } catch (e: Exception) {
             logger.error("TaskService run failed: ${e.message}")
@@ -96,10 +85,10 @@ class TaskService(
     }
 
     fun checkRun(job: Job): Boolean =
-        runningList.any { it.getJobId() == job.id && it.runStatus() }
+        isJobRunning(job.id)
 
     fun checkAlreadyRun(worker: JobRunInterface): Boolean =
-        runningList.any { worker.getJobId() == it.getJobId() && it.runStatus() }
+        isJobRunning(worker.getJobId())
 
     fun canRun(job: Job): Boolean =
         job.enable != false &&
@@ -168,6 +157,51 @@ class TaskService(
     fun loadAndRunSolarJobs(): Int =
         loadSolarJobs().count { job -> canRun(job) && runJob(job) }
 
+    fun directRunJob(jobId: Long): DirectRunResponse {
+        if (isJobRunning(jobId)) {
+            return DirectRunResponse(jobId, false, "Job is already running")
+        }
+        waitForJobExit(jobId)
+
+        val freshJob = jobService.find(jobId)
+            ?: return DirectRunResponse(jobId, false, "Job not found")
+
+        val ports = (freshJob.ports?.takeIf { it.isNotEmpty() }
+            ?: jobPortService.findEnabledByJobId(freshJob.id))
+            .also { refreshPortDevices(it) }
+        val pumps = (freshJob.pumps?.takeIf { it.isNotEmpty() }
+            ?: jobPumpService.findEnabledByJobId(freshJob.id))
+            .also { refreshPumpDevices(it) }
+        val sensors = (freshJob.sensors?.takeIf { it.isNotEmpty() }
+            ?: jobSensorService.findEnabledByJobId(freshJob.id))
+            .also { refreshSensorDevices(it) }
+        JobDeviceResolver.resolve(deviceService, freshJob.device, freshJob.device_id)?.let { device ->
+            freshJob.device = device
+            freshJob.device_id = device.id
+        }
+
+        val worker = DirectRunJobWorker(
+            job = freshJob,
+            ports = ports,
+            pumps = pumps,
+            sensors = sensors,
+            portRunner = devicePortRunner,
+            sensorReader = deviceSensorReader,
+            jobLogService = jobLogService,
+        )
+        val runnable = if (freshJob.enable_logs == true) {
+            LoggingJobWorker(worker, jobLogService)
+        } else {
+            worker
+        }
+
+        return if (runForced(runnable)) {
+            DirectRunResponse(jobId, true, "Direct run started")
+        } else {
+            DirectRunResponse(jobId, false, "Could not start direct run")
+        }
+    }
+
     private fun runJob(job: Job): Boolean {
         if (checkRun(job)) {
             return false
@@ -198,8 +232,79 @@ class TaskService(
         return run(jobWorkerFactory.create(freshJob, ports, pumps, sensors))
     }
 
-    private fun isJobRunning(jobId: Long): Boolean =
-        runningList.any { it.getJobId() == jobId && it.runStatus() }
+    private fun runForced(worker: JobRunInterface): Boolean {
+        return try {
+            if (checkAlreadyRun(worker)) {
+                logger.warn("Job ${worker.getJobId()} is already running")
+                false
+            } else {
+                startWorker(worker, directRun = true)
+            }
+        } catch (e: Exception) {
+            logger.error("TaskService direct run failed: ${e.message}")
+            false
+        }
+    }
+
+    private fun startWorker(worker: JobRunInterface, directRun: Boolean = false): Boolean {
+        pruneFinishedWorkers(worker.getJobId())
+        val jobId = worker.getJobId()
+        worker.setRun(true)
+        queuedAt[jobId] = Date()
+        finishedAt.remove(jobId)
+        runningList.add(worker)
+        val lock = jobRunLock(jobId)
+        val future = executor.submit {
+            try {
+                worker.run()
+            } catch (e: InterruptedException) {
+                Thread.currentThread().interrupt()
+                logger.warn("Job $jobId interrupted: ${e.message}")
+            } catch (e: Exception) {
+                logger.error("Job $jobId worker failed: ${e.message}", e)
+            } finally {
+                worker.setRun(false)
+                markWorkerFinished(jobId)
+                lock.lock()
+                try {
+                    jobRunCondition(jobId).signalAll()
+                } finally {
+                    lock.unlock()
+                }
+            }
+        }
+        futures[jobId] = future
+        if (directRun) {
+            logger.info("Direct run started job $jobId")
+        } else {
+            logger.debug("Started job $jobId, buffer size ${runningList.size}")
+        }
+        return true
+    }
+
+    private fun markWorkerFinished(jobId: Long) {
+        finishedAt[jobId] = System.currentTimeMillis()
+        queuedAt.remove(jobId)
+    }
+
+    private fun isJobRunning(jobId: Long): Boolean {
+        clearStaleRunningFlags()
+        return runningList.any { it.getJobId() == jobId && it.runStatus() }
+    }
+
+    /** Clears run flags left set after the worker thread has already finished (e.g. after an error). */
+    private fun clearStaleRunningFlags() {
+        runningList.forEach { worker ->
+            val jobId = worker.getJobId()
+            if (!worker.runStatus()) return@forEach
+            val future = futures[jobId]
+            if (future != null && future.isDone) {
+                logger.warn("Clearing stale running flag for job $jobId")
+                worker.setRun(false)
+                signalJobRunExit(jobId)
+            }
+        }
+    }
 
     private fun jobRunLock(jobId: Long): ReentrantLock =
         jobRunMonitors.computeIfAbsent(jobId) { ReentrantLock() }
@@ -280,16 +385,16 @@ class TaskService(
 
     fun runningTasksResponse(jobTypeName: String? = null): RunningTasksResponse {
         val normalizedFilter = jobTypeName?.trim()?.takeIf { it.isNotEmpty() }
-            ?.let { JobTypeNames.normalize(it) }
         val tasks = runningList
             .map { it.toRunningTaskDto() }
             .filter { task ->
                 normalizedFilter == null ||
-                    JobTypeNames.normalize(task.jobTypeName) == normalizedFilter
+                    JobTypeNames.matches(task.jobTypeName, normalizedFilter)
             }
+            .sortedWith(compareByDescending<RunningTaskDto> { it.running }.thenByDescending { it.startedAt })
         return RunningTasksResponse(
-            activeCount = tasks.count { it.running },
-            bufferSize = tasks.size,
+            activeCount = runningList.count { it.runStatus() },
+            bufferSize = runningList.size,
             heapMemory = heapMemoryInfo(),
             tasks = tasks,
         )
@@ -299,6 +404,7 @@ class TaskService(
         val worker = runningList.find { it.getJobId() == jobId } ?: return false
         worker.setRun(false)
         futures.remove(jobId)?.cancel(true)
+        markWorkerFinished(jobId)
         signalJobRunExit(jobId)
         logger.info("Kill requested for job $jobId")
         return true
@@ -316,20 +422,33 @@ class TaskService(
             description = resolvedJob.description,
             deviceId = device?.id ?: resolvedJob.device_id,
             deviceName = device?.name,
-            jobTypeName = resolvedJob.jobtype?.name,
+            jobTypeName = resolvedJob.jobtype?.name ?: job.jobtype?.name,
             running = runStatus(),
             state = state(),
-            startedAt = startRun(),
+            startedAt = startRun() ?: queuedAt[getJobId()],
         )
     }
 
     @Scheduled(fixedDelay = 5_000, initialDelay = 1_000)
     fun removeFinishedJobs(): List<JobRunInterface> {
+        clearStaleRunningFlags()
+        val now = System.currentTimeMillis()
         val removedJobIds = mutableSetOf<Long>()
         runningList.removeIf { worker ->
-            if (!worker.runStatus()) {
-                futures.remove(worker.getJobId())
-                removedJobIds.add(worker.getJobId())
+            val jobId = worker.getJobId()
+            if (worker.runStatus()) {
+                return@removeIf false
+            }
+            val future = futures[jobId]
+            if (future != null && !future.isDone) {
+                return@removeIf false
+            }
+            val finished = finishedAt[jobId]
+            if (finished == null || now - finished >= FINISHED_RETENTION_MS) {
+                futures.remove(jobId)
+                finishedAt.remove(jobId)
+                queuedAt.remove(jobId)
+                removedJobIds.add(jobId)
                 true
             } else {
                 false
@@ -352,5 +471,6 @@ class TaskService(
 
     companion object {
         private val logger = LoggerFactory.getLogger(TaskService::class.java)
+        private const val FINISHED_RETENTION_MS = 120_000L
     }
 }

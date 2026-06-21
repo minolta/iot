@@ -3,6 +3,7 @@ package me.pixka.iot.run
 import me.pixka.iot.d.JobPort
 import me.pixka.iot.s.DevicePortRunner
 import org.slf4j.LoggerFactory
+import java.util.concurrent.atomic.AtomicReference
 
 internal object JobPortSupport {
     private val logger = LoggerFactory.getLogger(JobPortSupport::class.java)
@@ -14,27 +15,82 @@ internal object JobPortSupport {
         shouldContinue: () -> Boolean,
         waitLocally: Boolean = true,
         usePortDeviceTiming: Boolean = true,
+        simultaneous: Boolean = false,
         onStateChange: (String) -> Unit,
     ) {
+        if (ports.isEmpty()) return
+
+        if (simultaneous && ports.size > 1) {
+            onStateChange("running ports (multi) count=${ports.size}")
+            logger.info("Job id=$jobId firing ${ports.size} GPIO port(s) in parallel")
+            val failure = AtomicReference<Exception?>(null)
+            val threads = ports.mapNotNull { target ->
+                if (!shouldContinue()) return@mapNotNull null
+                buildPortCall(jobId, target, portRunner, usePortDeviceTiming, onStateChange)?.let { call ->
+                    Thread.ofVirtual().name("job-$jobId-port-${target.port}").start {
+                        try {
+                            call()
+                        } catch (e: InterruptedException) {
+                            Thread.currentThread().interrupt()
+                            failure.compareAndSet(null, e)
+                        } catch (e: Exception) {
+                            failure.compareAndSet(null, e)
+                        }
+                    }
+                }
+            }
+            threads.forEach { thread ->
+                try {
+                    thread.join()
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    logger.warn("Job id=$jobId GPIO parallel run interrupted")
+                    return
+                }
+            }
+            failure.get()?.let { throw it }
+            return
+        }
+
         ports.forEach { target ->
             if (!shouldContinue()) return
-            onStateChange("port ${target.port}=${target.resolveValue()} dev#${target.device_id} ip=${target.device?.ip} on ${target.device?.name ?: target.device_id}")
+            buildPortCall(jobId, target, portRunner, usePortDeviceTiming, onStateChange)?.invoke()
+
+            if (waitLocally) {
+                val runtimeSec = if (usePortDeviceTiming) target.runtime ?: 0L else 0L
+                val waittimeSec = if (usePortDeviceTiming) target.waittime ?: 0L else 0L
+                JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)
+            }
+        }
+    }
+
+    private fun buildPortCall(
+        jobId: Long,
+        target: JobPort,
+        portRunner: DevicePortRunner?,
+        usePortDeviceTiming: Boolean,
+        onStateChange: (String) -> Unit,
+    ): (() -> Unit)? {
+        val ip = target.device?.ip?.trim().orEmpty()
+        if (target.port.isNullOrBlank()) {
+            logger.warn("Job id=$jobId skip port id=${target.id}: missing port name")
+            return null
+        }
+        return {
+            onStateChange(
+                "port ${target.port}=${target.resolveValue()} dev#${target.device_id} ip=$ip " +
+                    "on ${target.device?.name ?: target.device_id}",
+            )
             logger.info(
                 "Job id=$jobId set ${target.port}=${target.resolveValue()} " +
-                    "logic=${target.logic} dev#${target.device_id} ip=${target.device?.ip} " +
+                    "logic=${target.logic} dev#${target.device_id} ip=$ip " +
                     "device=${target.device?.name ?: target.device_id} " +
-                    "runtime=${if (usePortDeviceTiming) target.runtime ?: 0L else 0L}s " +
+                    "delay=${DevicePortRunner.deviceDelaySec(target.runtime)}s " +
                     "waittime=${if (usePortDeviceTiming) target.waittime ?: 0L else 0L}s " +
-                    "waitLocally=$waitLocally",
+                    "usePortDeviceTiming=$usePortDeviceTiming",
             )
-
-            val runtimeSec = if (usePortDeviceTiming) target.runtime ?: 0L else 0L
-            val waittimeSec = if (usePortDeviceTiming) target.waittime ?: 0L else 0L
-            if (portRunner != null && !target.device?.ip.isNullOrBlank()) {
+            if (portRunner != null && ip.isNotEmpty()) {
                 portRunner.runPort(target, usePortDeviceTiming)
-            }
-            if (waitLocally) {
-                JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)
             }
         }
     }

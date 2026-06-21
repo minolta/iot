@@ -37,10 +37,10 @@ class JobWorkerFactory(
                 ReadPressureJobWorker(job, sensors, checkTimeService, deviceSensorReader)
 
             JobTypeNames.matches(jobType, TempJobWorker.JOB_TYPE_NAME) ->
-                TempJobWorker(job, ports, sensors, checkTimeService, devicePortRunner, deviceSensorReader)
+                TempJobWorker(job, ports, sensors, checkTimeService, jobLogService, devicePortRunner, deviceSensorReader)
 
             JobTypeNames.matches(jobType, PortJobWorker.JOB_TYPE_NAME, "port") ->
-                PortJobWorker(job, ports, checkTimeService, deviceService, devicePortStatusReader, devicePortRunner)
+                PortJobWorker(job, ports, checkTimeService, deviceService, devicePortStatusReader, jobLogService, devicePortRunner)
 
             JobTypeNames.matches(jobType, SolarCheckJobWorker.JOB_TYPE_NAME) ->
                 SolarCheckJobWorker(job, checkTimeService, solarService, deviceService)
@@ -58,7 +58,7 @@ class JobWorkerFactory(
                 )
 
             HumidityJobWorker.JOB_TYPE_NAMES.any { JobTypeNames.matches(job.jobtype?.name, it) } ->
-                HumidityJobWorker(job, ports, pumps, sensors, checkTimeService, deviceService, devicePortRunner, deviceSensorReader)
+                HumidityJobWorker(job, ports, pumps, sensors, checkTimeService, deviceService, jobLogService, devicePortRunner, deviceSensorReader)
 
             else ->
                 JobWorker(job, ports, sensors, devicePortRunner, deviceSensorReader)

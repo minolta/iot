@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 class HumidityJobRunner(
     private val taskService: TaskService,
 ) {
-    @Scheduled(fixedDelay = 5_000, initialDelay = 3_000)
+    @Scheduled(fixedDelay = 1_000, initialDelay = 3_000)
     fun runHumidityJobs() {
         val started = taskService.loadAndRunHumidityJobs()
         if (started > 0) {

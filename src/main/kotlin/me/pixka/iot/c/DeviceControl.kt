@@ -52,6 +52,11 @@ class DeviceControl(
     fun liveJson(@PathVariable id: Long): Map<String, Any?> = liveJsonService.fetchLiveJson(id)
 
     @CrossOrigin
+    @PostMapping("/restart/{id}")
+    fun restart(@PathVariable id: Long): Map<String, String> =
+        mapOf("message" to liveJsonService.restart(id))
+
+    @CrossOrigin
     @GetMapping("/list")
     fun list(): List<Device> = service.all()
 
