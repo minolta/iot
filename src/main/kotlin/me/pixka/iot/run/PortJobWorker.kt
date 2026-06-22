@@ -124,9 +124,17 @@ class PortJobWorker(
                     port.device = target
                     port.device_id = target.id
                 }
+                if (port.device == null) {
+                    port.device = device
+                    port.device_id = device.id
+                }
             }
 
-            val simultaneous = PortJobModeParser.isSimultaneousPorts(job.description, conditions)
+            val simultaneous = PortJobModeParser.isSimultaneousPortsForRun(
+                job.description,
+                enabledPorts.size,
+                conditions,
+            )
             currentState = if (simultaneous) "running ports (multi)" else "running ports"
             if (simultaneous) {
                 jobLog.info(
@@ -142,8 +150,9 @@ class PortJobWorker(
                 portRunner = portRunner,
                 shouldContinue = { isActive() },
                 waitLocally = !simultaneous,
-                usePortDeviceTiming = !simultaneous,
+                usePortDeviceTiming = true,
                 simultaneous = simultaneous,
+                fallbackRuntime = job.runtime,
                 onStateChange = { phase ->
                     currentState = phase
                     jobLog.info("PortJob id=${job.id} GPIO $phase", phase)
@@ -181,7 +190,7 @@ class PortJobWorker(
             val ip = port.device?.ip?.trim().orEmpty()
             val portName = port.port?.trim().orEmpty()
             val value = port.resolveValue()
-            val delay = DevicePortRunner.deviceDelaySec(port.runtime)
+            val delay = DevicePortRunner.deviceDelaySec(port.runtime, job.runtime)
             val wait = if (simultaneous) 0L else port.waittime?.coerceAtLeast(0) ?: 0L
             val url =
                 if (ip.isNotEmpty() && portName.isNotEmpty()) {

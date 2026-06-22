@@ -5,9 +5,12 @@ import me.pixka.iot.o.DeviceImportRecord
 import me.pixka.iot.o.DeviceImportResult
 import me.pixka.iot.o.DeviceIpMapping
 import me.pixka.iot.o.DeviceIpUpdateResult
+import me.pixka.iot.o.GpioRunRequest
+import me.pixka.iot.o.GpioRunResponse
 import me.pixka.iot.o.SearchOption
 import me.pixka.iot.s.DeviceImportService
 import me.pixka.iot.s.DeviceLiveJsonService
+import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DeviceService
 import org.springframework.http.HttpStatus
 import org.springframework.web.bind.annotation.CrossOrigin
@@ -30,6 +33,7 @@ class DeviceControl(
     private val service: DeviceService,
     private val importService: DeviceImportService,
     private val liveJsonService: DeviceLiveJsonService,
+    private val devicePortRunner: DevicePortRunner,
 ) {
     private val objectMapper = jacksonObjectMapper()
 
@@ -55,6 +59,27 @@ class DeviceControl(
     @PostMapping("/restart/{id}")
     fun restart(@PathVariable id: Long): Map<String, String> =
         mapOf("message" to liveJsonService.restart(id))
+
+    @CrossOrigin
+    @PostMapping("/gpio-run/{id}")
+    fun gpioRun(@PathVariable id: Long, @RequestBody request: GpioRunRequest): GpioRunResponse {
+        val device = service.find(id)
+            ?: throw ResponseStatusException(HttpStatus.NOT_FOUND, "Device not found")
+        val ip = device.ip?.trim()?.takeIf { it.isNotEmpty() }
+            ?: throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Device has no IP address")
+        val port = request.port.trim()
+        if (port.isEmpty()) {
+            throw ResponseStatusException(HttpStatus.BAD_REQUEST, "port is required")
+        }
+        return devicePortRunner.runGpioCall(
+            ip = ip,
+            port = port,
+            value = request.value ?: 1,
+            delay = request.delay ?: 0,
+            wait = request.wait ?: 0,
+            deviceLabel = device.name ?: device.mac ?: ip,
+        )
+    }
 
     @CrossOrigin
     @GetMapping("/list")

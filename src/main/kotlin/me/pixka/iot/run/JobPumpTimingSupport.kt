@@ -19,8 +19,13 @@ internal object JobPumpTimingSupport {
     fun isSimultaneousDelay(runtime: Long?): Boolean =
         runtime != null && runtime == PUMP_DELAY_SIMULTANEOUS
 
-    fun deviceDelaySec(runtime: Long?, simultaneous: Boolean): Long {
-        if (isSimultaneousDelay(runtime) || simultaneous) {
+    /** True when pump delay -1: open pump instantly (delay=0) and GPIO uses each port runtime. */
+    fun pumpDefersToPortRuntime(pumps: List<JobPump>): Boolean =
+        pumps.any { isSimultaneousDelay(it.runtime) }
+
+    /** Pump URL delay: -1 → 0 (instant open); otherwise use configured runtime. */
+    fun deviceDelaySec(runtime: Long?): Long {
+        if (isSimultaneousDelay(runtime)) {
             return 0L
         }
         return runtime?.coerceAtLeast(0) ?: 0L

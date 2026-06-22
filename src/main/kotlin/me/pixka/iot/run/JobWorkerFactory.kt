@@ -37,7 +37,7 @@ class JobWorkerFactory(
                 ReadPressureJobWorker(job, sensors, checkTimeService, deviceSensorReader)
 
             JobTypeNames.matches(jobType, TempJobWorker.JOB_TYPE_NAME) ->
-                TempJobWorker(job, ports, sensors, checkTimeService, jobLogService, devicePortRunner, deviceSensorReader)
+                TempJobWorker(job, ports, sensors, checkTimeService, jobLogService, deviceService, devicePortRunner, deviceSensorReader)
 
             JobTypeNames.matches(jobType, PortJobWorker.JOB_TYPE_NAME, "port") ->
                 PortJobWorker(job, ports, checkTimeService, deviceService, devicePortStatusReader, jobLogService, devicePortRunner)

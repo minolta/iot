@@ -16,6 +16,7 @@ internal object JobPortSupport {
         waitLocally: Boolean = true,
         usePortDeviceTiming: Boolean = true,
         simultaneous: Boolean = false,
+        fallbackRuntime: Long? = null,
         onStateChange: (String) -> Unit,
     ) {
         if (ports.isEmpty()) return
@@ -26,7 +27,7 @@ internal object JobPortSupport {
             val failure = AtomicReference<Exception?>(null)
             val threads = ports.mapNotNull { target ->
                 if (!shouldContinue()) return@mapNotNull null
-                buildPortCall(jobId, target, portRunner, usePortDeviceTiming, onStateChange)?.let { call ->
+                buildPortCall(jobId, target, portRunner, usePortDeviceTiming, fallbackRuntime, onStateChange)?.let { call ->
                     Thread.ofVirtual().name("job-$jobId-port-${target.port}").start {
                         try {
                             call()
@@ -54,10 +55,10 @@ internal object JobPortSupport {
 
         ports.forEach { target ->
             if (!shouldContinue()) return
-            buildPortCall(jobId, target, portRunner, usePortDeviceTiming, onStateChange)?.invoke()
+            buildPortCall(jobId, target, portRunner, usePortDeviceTiming, fallbackRuntime, onStateChange)?.invoke()
 
             if (waitLocally) {
-                val runtimeSec = if (usePortDeviceTiming) target.runtime ?: 0L else 0L
+                val runtimeSec = if (usePortDeviceTiming) target.runtime ?: fallbackRuntime ?: 0L else 0L
                 val waittimeSec = if (usePortDeviceTiming) target.waittime ?: 0L else 0L
                 JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)
             }
@@ -69,28 +70,37 @@ internal object JobPortSupport {
         target: JobPort,
         portRunner: DevicePortRunner?,
         usePortDeviceTiming: Boolean,
+        fallbackRuntime: Long?,
         onStateChange: (String) -> Unit,
     ): (() -> Unit)? {
-        val ip = target.device?.ip?.trim().orEmpty()
+        val ip = target.device?.ip?.trim()?.takeIf { it.isNotEmpty() }?.let { DevicePortRunner.normalizeHost(it) }.orEmpty()
         if (target.port.isNullOrBlank()) {
             logger.warn("Job id=$jobId skip port id=${target.id}: missing port name")
             return null
         }
+        val delay = DevicePortRunner.deviceDelaySec(target.runtime, fallbackRuntime)
         return {
             onStateChange(
-                "port ${target.port}=${target.resolveValue()} dev#${target.device_id} ip=$ip " +
+                "port ${target.port}=${target.resolveValue()} dev#=${target.device_id} ip=$ip " +
                     "on ${target.device?.name ?: target.device_id}",
             )
+            val url = if (ip.isNotEmpty()) {
+                DevicePortRunner.buildGpioRunUrl(
+                    ip,
+                    target.port!!,
+                    target.resolveValue(),
+                    delay,
+                    if (usePortDeviceTiming) target.waittime?.coerceAtLeast(0) ?: 0L else 0L,
+                )
+            } else {
+                "missing-ip"
+            }
             logger.info(
-                "Job id=$jobId set ${target.port}=${target.resolveValue()} " +
-                    "logic=${target.logic} dev#${target.device_id} ip=$ip " +
-                    "device=${target.device?.name ?: target.device_id} " +
-                    "delay=${DevicePortRunner.deviceDelaySec(target.runtime)}s " +
-                    "waittime=${if (usePortDeviceTiming) target.waittime ?: 0L else 0L}s " +
-                    "usePortDeviceTiming=$usePortDeviceTiming",
+                "Job id=$jobId GPIO url=$url port=${target.port} value=${target.resolveValue()} " +
+                    "logic=${target.logic} dev#=${target.device_id} device=${target.device?.name ?: target.device_id}",
             )
             if (portRunner != null && ip.isNotEmpty()) {
-                portRunner.runPort(target, usePortDeviceTiming)
+                portRunner.runPort(target, usePortDeviceTiming, fallbackRuntime)
             }
         }
     }

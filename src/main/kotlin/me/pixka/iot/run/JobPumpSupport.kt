@@ -70,7 +70,7 @@ internal object JobPumpSupport {
             return null
         }
         val value = target.resolveValue()
-        val delaySec = JobPumpTimingSupport.deviceDelaySec(target.runtime, simultaneous)
+        val delaySec = JobPumpTimingSupport.deviceDelaySec(target.runtime)
         return {
             onStateChange("pump $portKey=$value dev#${target.device_id} ip=$ip delay=${delaySec}s")
             logger.info(

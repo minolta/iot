@@ -16,6 +16,8 @@ import me.pixka.iot.s.DevicePortRunner
 
 import me.pixka.iot.s.DeviceSensorReader
 
+import me.pixka.iot.s.DeviceService
+
 import me.pixka.iot.s.JobLogService
 
 import org.slf4j.LoggerFactory
@@ -35,6 +37,8 @@ class TempJobWorker(
     private val checkTimeService: CheckTimeService,
 
     private val jobLogService: JobLogService,
+
+    private val deviceService: DeviceService,
 
     private val portRunner: DevicePortRunner? = null,
 
@@ -182,6 +186,46 @@ class TempJobWorker(
 
 
 
+            val jobDevice = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
+
+            if (jobDevice == null) {
+
+                finishCycle("error: job device missing")
+
+                jobLog.error("TempWork job id=${job.id} failed - job device not configured", currentState)
+
+                return
+
+            }
+
+            job.device = jobDevice
+
+            job.device_id = jobDevice.id
+
+
+
+            enabledPorts.forEach { port ->
+
+                JobDeviceResolver.resolve(deviceService, port.device, port.device_id)?.let { target ->
+
+                    port.device = target
+
+                    port.device_id = target.id
+
+                }
+
+                if (port.device == null) {
+
+                    port.device = jobDevice
+
+                    port.device_id = jobDevice.id
+
+                }
+
+            }
+
+
+
             val portSimultaneous = PortJobModeParser.isSimultaneousPorts(job.description)
 
             currentState = if (portSimultaneous) "running ports (multi)" else "running ports"
@@ -224,9 +268,11 @@ class TempJobWorker(
 
                 waitLocally = !portSimultaneous,
 
-                usePortDeviceTiming = !portSimultaneous,
+                usePortDeviceTiming = true,
 
                 simultaneous = portSimultaneous,
+
+                fallbackRuntime = job.runtime,
 
                 onStateChange = { phase ->
 
@@ -488,7 +534,7 @@ class TempJobWorker(
 
         val value = port.resolveValue()
 
-        val delay = DevicePortRunner.deviceDelaySec(port.runtime)
+        val delay = DevicePortRunner.deviceDelaySec(port.runtime, job.runtime)
 
         val wait = if (simultaneous) 0L else port.waittime?.coerceAtLeast(0) ?: 0L
 

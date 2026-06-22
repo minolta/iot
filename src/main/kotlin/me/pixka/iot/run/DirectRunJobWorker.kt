@@ -117,7 +117,11 @@ class DirectRunJobWorker(
     }
 
     private fun runGpioPorts(enabledPorts: List<JobPort>) {
-        val portSimultaneous = PortJobModeParser.isSimultaneousPorts(job.description)
+        val enabledPumps = pumps.filter { it.enable != false }
+        val pumpDefersToPortRuntime = JobPumpTimingSupport.pumpDefersToPortRuntime(enabledPumps)
+        val portSimultaneous =
+            PortJobModeParser.isSimultaneousPortsForRun(job.description, enabledPorts.size) &&
+            !pumpDefersToPortRuntime
         currentState = if (portSimultaneous) "direct run ports (multi)" else "direct run ports"
         jobLog.info(
             "Direct run job id=${job.id} running ${enabledPorts.size} GPIO port(s) simultaneous=$portSimultaneous",

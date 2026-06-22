@@ -16,6 +16,20 @@ internal object PortJobModeParser {
         return modeToken.containsMatchIn(description)
     }
 
+    /**
+     * Effective GPIO run mode. Multiple ports always open one-by-one with each port's runtime/waittime.
+     */
+    fun isSimultaneousPortsForRun(
+        description: String?,
+        portCount: Int,
+        conditions: List<PortJobCondition> = emptyList(),
+    ): Boolean {
+        if (portCount > 1) {
+            return false
+        }
+        return isSimultaneousPorts(description, conditions)
+    }
+
     private fun isSimultaneousConfig(config: String?): Boolean {
         val key = config?.trim()?.lowercase() ?: return false
         return key == "multi" || key == "sametime"

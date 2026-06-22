@@ -104,7 +104,10 @@ class HumidityJobWorker(
             }
 
             val pumpSimultaneous = JobPumpTimingSupport.isSimultaneousPumpMode(job.description, enabledPumps)
-            val portSimultaneous = PortJobModeParser.isSimultaneousPorts(job.description)
+            val pumpDefersToPortRuntime = JobPumpTimingSupport.pumpDefersToPortRuntime(enabledPumps)
+            val portSimultaneous =
+                PortJobModeParser.isSimultaneousPortsForRun(job.description, enabledPorts.size) &&
+                !pumpDefersToPortRuntime
 
             if (enabledPumps.isNotEmpty()) {
                 enabledPumps.forEach { pump ->
@@ -117,7 +120,7 @@ class HumidityJobWorker(
                 if (pumpSimultaneous) {
                     jobLog.info(
                         "Humidity job id=${job.id} simultaneous pump mode - fire all pumps, " +
-                            "gpioPerPortRuntime=${!portSimultaneous}",
+                            "gpioPerPortRuntime=${pumpDefersToPortRuntime || !portSimultaneous}",
                         currentState,
                     )
                 }
@@ -143,6 +146,17 @@ class HumidityJobWorker(
                     }
                 }
                 currentState = if (portSimultaneous) "running ports (multi)" else "running ports"
+                if (enabledPorts.size > 1) {
+                    jobLog.info(
+                        "Humidity job id=${job.id} ${enabledPorts.size} GPIO ports — open per port with each runtime",
+                        currentState,
+                    )
+                } else if (pumpDefersToPortRuntime) {
+                    jobLog.info(
+                        "Humidity job id=${job.id} pump delay -1 — GPIO uses each port runtime",
+                        currentState,
+                    )
+                }
                 if (portSimultaneous) {
                     jobLog.info(
                         "Humidity job id=${job.id} simultaneous GPIO mode - fire all ports, " +
@@ -226,7 +240,7 @@ class HumidityJobWorker(
         pumps.forEach { pump ->
             val ip = pump.device?.ip?.trim().orEmpty()
             val portKey = pump.port?.trim().orEmpty()
-            val delay = JobPumpTimingSupport.deviceDelaySec(pump.runtime, simultaneous)
+            val delay = JobPumpTimingSupport.deviceDelaySec(pump.runtime)
             val url =
                 if (ip.isNotEmpty() && portKey.isNotEmpty()) {
                     DevicePortRunner.buildDirectRunUrl(ip, portKey, pump.value ?: 1, delay)
