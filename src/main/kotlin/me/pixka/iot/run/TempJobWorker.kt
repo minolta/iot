@@ -66,6 +66,8 @@ class TempJobWorker(
 
 
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
 
@@ -74,7 +76,7 @@ class TempJobWorker(
 
 
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
 
 
@@ -101,6 +103,8 @@ class TempJobWorker(
     override fun run() {
 
         running = true
+
+        isWaiting = false
 
         startTime = Date()
 
@@ -154,7 +158,9 @@ class TempJobWorker(
 
             if (!temperatureInRange) {
 
-                finishCycle("completed: temperature out of range, ports skipped")
+                isWaiting = true
+
+                finishCycle("notrun")
 
                 jobLog.info(
 
@@ -318,13 +324,15 @@ class TempJobWorker(
 
     private fun finishCycle(finalState: String) {
 
-        JobWorkerSupport.finishCycle(job, { phase ->
-
-            currentState = phase
-
-            jobLog.info("TempWork job id=${job.id} $phase", phase)
-
-        }) { isActive() }
+        JobWorkerSupport.finishCycle(
+            job = job,
+            onStateChange = { phase ->
+                currentState = phase
+                jobLog.info("TempWork job id=${job.id} $phase", phase)
+            },
+            onWaitStart = { isWaiting = true },
+            shouldContinue = { isActive() }
+        )
 
         if (isActive()) {
 

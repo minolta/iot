@@ -5,13 +5,13 @@ import me.pixka.iot.o.PortStatusResult
 import me.pixka.iot.run.PortLogicSupport
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 
 @Service
-class DevicePortStatusReader {
-    private val restClient = RestClient.create()
+class DevicePortStatusReader(
+    private val deviceHttp: DeviceHttpClient,
+) {
     private val jsonMapper = JsonMapper.builder().findAndAddModules().build()
 
     fun readPortStatus(device: Device, path: String = "/"): PortStatusResult =
@@ -28,7 +28,7 @@ class DevicePortStatusReader {
             logger.info(
                 "Reading port status url=$url fields=${if (fieldNames.isEmpty()) "all D*" else fieldNames.joinToString(",")}",
             )
-            val raw = restClient.get().uri(url).retrieve().body(String::class.java)
+            val raw = deviceHttp.getBody(url)
                 ?: return PortStatusResult(success = false, error = "Empty response from $url")
             val node = jsonMapper.readTree(raw)
             val ports = if (fieldNames.isEmpty()) {

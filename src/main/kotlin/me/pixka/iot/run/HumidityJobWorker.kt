@@ -34,11 +34,13 @@ class HumidityJobWorker(
         jobLog.info("Humidity job id=${job.id} stopped - outside time range", currentState)
     }
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -52,6 +54,7 @@ class HumidityJobWorker(
 
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
@@ -59,6 +62,7 @@ class HumidityJobWorker(
 
             if (!checkTimeService.checkTime(job)) {
                 currentState = "skipped: outside time range"
+                finishCycle("skipped: outside time range")
                 jobLog.info("Humidity job id=${job.id} skipped - outside time range", currentState)
                 return
             }
@@ -66,19 +70,22 @@ class HumidityJobWorker(
             val enabledSensors = sensors.filter { it.enable != false }
             if (enabledSensors.isEmpty()) {
                 currentState = "skipped: no sensors"
+                finishCycle("skipped: no sensors")
                 jobLog.warn("Humidity job id=${job.id} skipped - no enabled sensors", currentState)
                 return
             }
 
             if (sensorReader == null) {
                 currentState = "error: sensor reader missing"
+                finishCycle("error: sensor reader missing")
                 jobLog.error("Humidity job id=${job.id} failed - sensor reader not configured", currentState)
                 return
             }
 
             val humidityInRange = readHumidityAndCheckRange(enabledSensors)
             if (!humidityInRange) {
-                finishCycle("completed: humidity out of range, pump skipped")
+                isWaiting = true
+                finishCycle("notrun")
                 jobLog.info(
                     "Humidity job id=${job.id} finished - humidity outside range " +
                         "hlow=${job.hlow} hhigh=${job.hhigh}, pump not run",
@@ -109,8 +116,9 @@ class HumidityJobWorker(
                 PortJobModeParser.isSimultaneousPortsForRun(job.description, enabledPorts.size) &&
                 !pumpDefersToPortRuntime
 
-            if (enabledPumps.isNotEmpty()) {
-                enabledPumps.forEach { pump ->
+            val staticPumps = enabledPumps.filter { it.runtime != -1L }
+            if (staticPumps.isNotEmpty()) {
+                staticPumps.forEach { pump ->
                     JobDeviceResolver.resolve(deviceService, pump.device, pump.device_id)?.let { target ->
                         pump.device = target
                         pump.device_id = target.id
@@ -124,10 +132,10 @@ class HumidityJobWorker(
                         currentState,
                     )
                 }
-                logPumpTargets(enabledPumps, pumpSimultaneous)
+                logPumpTargets(staticPumps, pumpSimultaneous)
                 JobPumpSupport.runPumps(
                     jobId = job.id,
-                    pumps = enabledPumps,
+                    pumps = staticPumps,
                     portRunner = portRunner,
                     shouldContinue = { isActive() },
                     simultaneous = pumpSimultaneous,
@@ -135,6 +143,7 @@ class HumidityJobWorker(
                         currentState = phase
                         jobLog.info("Humidity job id=${job.id} pump $phase", phase)
                     },
+                    ports = enabledPorts,
                 )
             }
 
@@ -165,6 +174,7 @@ class HumidityJobWorker(
                     )
                 }
                 logGpioTargets(enabledPorts, portSimultaneous)
+                val deferredPumps = enabledPumps.filter { it.runtime == -1L }
                 JobPortSupport.runPorts(
                     jobId = job.id,
                     ports = enabledPorts,
@@ -177,6 +187,39 @@ class HumidityJobWorker(
                         currentState = phase
                         jobLog.info("Humidity job id=${job.id} GPIO $phase", phase)
                     },
+                    onPortStart = { port ->
+                        if (deferredPumps.isNotEmpty()) {
+                            val tempPumps = deferredPumps.map { pump ->
+                                JobPump(
+                                    id = pump.id,
+                                    job = pump.job,
+                                    job_id = pump.job_id,
+                                    device = pump.device,
+                                    device_id = pump.device_id,
+                                    port = pump.port,
+                                    value = pump.value,
+                                    runtime = port.runtime ?: 0L,
+                                    enable = pump.enable,
+                                )
+                            }
+                            tempPumps.forEach { tempPump ->
+                                JobDeviceResolver.resolve(deviceService, tempPump.device, tempPump.device_id)?.let { target ->
+                                    tempPump.device = target
+                                    tempPump.device_id = target.id
+                                }
+                            }
+                            JobPumpSupport.runPumps(
+                                jobId = job.id,
+                                pumps = tempPumps,
+                                portRunner = portRunner,
+                                shouldContinue = { isActive() },
+                                simultaneous = false,
+                                onStateChange = { phase ->
+                                    jobLog.info("Humidity job id=${job.id} pump $phase", phase)
+                                }
+                            )
+                        }
+                    }
                 )
             }
 
@@ -189,6 +232,7 @@ class HumidityJobWorker(
         } catch (e: Exception) {
             currentState = "error: ${e.message}"
             jobLog.error("Humidity job id=${job.id} failed: ${e.message}", currentState)
+            finishCycle(currentState ?: "error")
         } finally {
             running = false
         }
@@ -216,10 +260,15 @@ class HumidityJobWorker(
     private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun finishCycle(finalState: String) {
-        JobWorkerSupport.finishCycle(job, { phase ->
-            currentState = phase
-            jobLog.info("Humidity job id=${job.id} $phase", phase)
-        }) { isActive() }
+        JobWorkerSupport.finishCycle(
+            job = job,
+            onStateChange = { phase ->
+                currentState = phase
+                jobLog.info("Humidity job id=${job.id} $phase", phase)
+            },
+            onWaitStart = { isWaiting = true },
+            shouldContinue = { isActive() }
+        )
         if (isActive()) {
             currentState = finalState
         }

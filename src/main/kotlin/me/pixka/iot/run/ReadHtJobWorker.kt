@@ -23,11 +23,13 @@ class ReadHtJobWorker(
         logger.info("ReadHt job id=${job.id} stopped - outside time range")
     }
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -41,6 +43,7 @@ class ReadHtJobWorker(
 
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
@@ -66,7 +69,7 @@ class ReadHtJobWorker(
             }
 
             readAndSaveHumidity(targets)
-            JobWorkerSupport.finishCycle(job, { currentState = it }) { isActive() }
+            JobWorkerSupport.finishCycle(job, { currentState = it }, { isWaiting = true }) { isActive() }
             logger.info("ReadHt job id=${job.id} cycle finished, ready to run again")
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()

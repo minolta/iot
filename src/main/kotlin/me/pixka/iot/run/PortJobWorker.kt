@@ -29,11 +29,13 @@ class PortJobWorker(
         jobLog.info("PortJob id=${job.id} stopped - outside time range", currentState)
     }
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -45,6 +47,7 @@ class PortJobWorker(
 
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
@@ -103,7 +106,8 @@ class PortJobWorker(
 
             val matched = PortConditionSupport.conditionsMatch(status.ports, conditions)
             if (!matched) {
-                finishCycle("completed: port conditions not matched, ports skipped")
+                isWaiting = true
+                finishCycle("notrun")
                 jobLog.info(
                     "PortJob id=${job.id} port conditions not matched - expected=${PortConditionSupport.formatConditions(conditions)} " +
                         "actual=${status.ports}",
@@ -175,10 +179,15 @@ class PortJobWorker(
     private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun finishCycle(finalState: String) {
-        JobWorkerSupport.finishCycle(job, { phase ->
-            currentState = phase
-            jobLog.info("PortJob id=${job.id} $phase", phase)
-        }) { isActive() }
+        JobWorkerSupport.finishCycle(
+            job = job,
+            onStateChange = { phase ->
+                currentState = phase
+                jobLog.info("PortJob id=${job.id} $phase", phase)
+            },
+            onWaitStart = { isWaiting = true },
+            shouldContinue = { isActive() }
+        )
         if (isActive()) {
             currentState = finalState
         }

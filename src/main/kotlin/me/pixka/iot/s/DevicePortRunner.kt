@@ -4,11 +4,11 @@ import me.pixka.iot.d.JobPort
 import me.pixka.iot.o.GpioRunResponse
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestClient
 
 @Service
-class DevicePortRunner {
-    private val restClient = RestClient.create()
+class DevicePortRunner(
+    private val deviceHttp: DeviceHttpClient,
+) {
 
     fun runPort(
         target: JobPort,
@@ -27,8 +27,9 @@ class DevicePortRunner {
         val delay = deviceDelaySec(target.runtime, fallbackRuntime)
         val wait = if (usePortTiming) target.waittime?.coerceAtLeast(0) ?: 0L else 0L
         val url = buildGpioRunUrl(ip, port, value, delay, wait)
+        val timeoutMs = deviceHttp.readTimeoutForRun(delay, wait)
         return try {
-            restClient.get().uri(url).retrieve().toBodilessEntity()
+            deviceHttp.getVoid(url, timeoutMs)
             logger.info(
                 "Ran GPIO port=$port value=$value on ${device.name ?: device.mac ?: ip} " +
                     "delay=${delay}s wait=${wait}s url=$url",
@@ -60,8 +61,9 @@ class DevicePortRunner {
         val safeDelay = delay.coerceAtLeast(0)
         val safeWait = wait.coerceAtLeast(0)
         val url = buildGpioRunUrl(host, portName, safeValue, safeDelay, safeWait)
+        val timeoutMs = deviceHttp.readTimeoutForRun(safeDelay, safeWait)
         return try {
-            restClient.get().uri(url).retrieve().toBodilessEntity()
+            deviceHttp.getVoid(url, timeoutMs)
             logger.info(
                 "Manual GPIO port=$portName value=$safeValue on ${deviceLabel ?: host} " +
                     "delay=${safeDelay}s wait=${safeWait}s url=$url",
@@ -92,8 +94,9 @@ class DevicePortRunner {
             return false
         }
         val url = buildDirectRunUrl(host, key, value, delaySec, waitSec)
+        val timeoutMs = deviceHttp.readTimeoutForRun(delaySec, waitSec)
         return try {
-            restClient.get().uri(url).retrieve().toBodilessEntity()
+            deviceHttp.getVoid(url, timeoutMs)
             logger.info(
                 "Ran direct port $key=$value on ${deviceLabel ?: host} " +
                     "delay=${delaySec}s wait=${waitSec}s url=$url",

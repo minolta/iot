@@ -21,11 +21,13 @@ class JobWorker(
     private var currentState: String? = null
     private val sensorResults = mutableListOf<SensorReadResult>()
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -39,6 +41,7 @@ class JobWorker(
 
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
@@ -71,7 +74,7 @@ class JobWorker(
     private fun isActive(): Boolean = running && !Thread.currentThread().isInterrupted
 
     private fun finishAndExit(state: String) {
-        JobWorkerSupport.finishCycle(job, { currentState = it }) { isActive() }
+        JobWorkerSupport.finishCycle(job, { currentState = it }, { isWaiting = true }) { isActive() }
         if (isActive()) {
             currentState = state
         }
@@ -102,7 +105,13 @@ class JobWorker(
     }
 
     private fun runPortTargets(enabledPorts: List<JobPort>) {
-        JobPortSupport.runPorts(job.id, enabledPorts, portRunner, { isActive() }) { currentState = it }
+        JobPortSupport.runPorts(
+            jobId = job.id,
+            ports = enabledPorts,
+            portRunner = portRunner,
+            shouldContinue = { isActive() },
+            onStateChange = { currentState = it }
+        )
     }
 
     companion object {

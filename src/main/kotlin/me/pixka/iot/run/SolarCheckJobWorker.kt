@@ -22,11 +22,13 @@ class SolarCheckJobWorker(
         logger.info("SolarCheck job id=${job.id} stopped - outside time range")
     }
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -38,6 +40,7 @@ class SolarCheckJobWorker(
 
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
@@ -92,9 +95,14 @@ class SolarCheckJobWorker(
     private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun finishCycle(finalState: String) {
-        JobWorkerSupport.finishCycle(job, { phase ->
-            currentState = solarService.solarRunState().status?.let { "$it | $phase" } ?: phase
-        }) { isActive() }
+        JobWorkerSupport.finishCycle(
+            job = job,
+            onStateChange = { phase ->
+                currentState = solarService.solarRunState().status?.let { "$it | $phase" } ?: phase
+            },
+            onWaitStart = { isWaiting = true },
+            shouldContinue = { isActive() }
+        )
         if (isActive()) {
             currentState = solarService.solarRunState().status?.let { "$it | $finalState" } ?: finalState
         }

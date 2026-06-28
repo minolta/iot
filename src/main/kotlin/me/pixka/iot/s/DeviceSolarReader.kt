@@ -4,14 +4,14 @@ import me.pixka.iot.d.Device
 import me.pixka.iot.o.SolarReadingResult
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
 
 @Service
-class DeviceSolarReader {
-    private val restClient = RestClient.create()
+class DeviceSolarReader(
+    private val deviceHttp: DeviceHttpClient,
+) {
     private val jsonMapper = JsonMapper.builder().findAndAddModules().build()
 
     fun readSolar(device: Device, path: String = "/"): SolarReadingResult {
@@ -22,7 +22,7 @@ class DeviceSolarReader {
         val url = "http://$ip$readPath"
 
         return try {
-            val raw = restClient.get().uri(url).retrieve().body(String::class.java)
+            val raw = deviceHttp.getBody(url)
                 ?: return SolarReadingResult(success = false, error = "Empty response from $url")
             val node = jsonMapper.readTree(raw)
             val epp = decimal(node, "epp")

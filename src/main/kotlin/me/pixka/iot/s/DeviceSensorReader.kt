@@ -7,7 +7,6 @@ import me.pixka.iot.d.VoltBatter
 import me.pixka.iot.o.SensorReadResult
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
-import org.springframework.web.client.RestClient
 import tools.jackson.databind.JsonNode
 import tools.jackson.databind.json.JsonMapper
 import java.math.BigDecimal
@@ -18,8 +17,8 @@ class DeviceSensorReader(
     private val humidityService: HumidityService,
     private val voltBatterService: VoltBatterService,
     private val pressureService: PressureService,
+    private val deviceHttp: DeviceHttpClient,
 ) {
-    private val restClient = RestClient.create()
     private val jsonMapper = JsonMapper.builder().findAndAddModules().build()
 
     fun readSensor(target: JobSensor): SensorReadResult {
@@ -33,7 +32,7 @@ class DeviceSensorReader(
         val url = "http://$ip$path"
 
         return try {
-            val raw = restClient.get().uri(url).retrieve().body(String::class.java)
+            val raw = deviceHttp.getBody(url)
                 ?: return errorResult(target, "Empty response from $url")
             val node = jsonMapper.readTree(raw)
             val result = parseReading(target, node, raw)
@@ -154,13 +153,17 @@ class DeviceSensorReader(
 
             "pressure" -> {
                 if (result.psi != null) {
-                    pressureService.save(
-                        Pressure(
-                            device_id = deviceId,
-                            psi = result.psi,
-                            readtime = readtime,
-                        ),
-                    )
+                    val desc = target.job?.description
+                    val shouldIgnore = desc != null && desc.contains("low,20") && result.psi!!.compareTo(java.math.BigDecimal.TEN) < 0
+                    if (!shouldIgnore) {
+                        pressureService.save(
+                            Pressure(
+                                device_id = deviceId,
+                                psi = result.psi,
+                                readtime = readtime,
+                            ),
+                        )
+                    }
                 }
             }
         }

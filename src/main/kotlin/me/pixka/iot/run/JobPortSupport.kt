@@ -13,11 +13,12 @@ internal object JobPortSupport {
         ports: List<JobPort>,
         portRunner: DevicePortRunner?,
         shouldContinue: () -> Boolean,
+        onStateChange: (String) -> Unit,
         waitLocally: Boolean = true,
         usePortDeviceTiming: Boolean = true,
         simultaneous: Boolean = false,
         fallbackRuntime: Long? = null,
-        onStateChange: (String) -> Unit,
+        onPortStart: ((JobPort) -> Unit)? = null,
     ) {
         if (ports.isEmpty()) return
 
@@ -30,6 +31,7 @@ internal object JobPortSupport {
                 buildPortCall(jobId, target, portRunner, usePortDeviceTiming, fallbackRuntime, onStateChange)?.let { call ->
                     Thread.ofVirtual().name("job-$jobId-port-${target.port}").start {
                         try {
+                            onPortStart?.invoke(target)
                             call()
                         } catch (e: InterruptedException) {
                             Thread.currentThread().interrupt()
@@ -55,12 +57,18 @@ internal object JobPortSupport {
 
         ports.forEach { target ->
             if (!shouldContinue()) return
+            onPortStart?.invoke(target)
             buildPortCall(jobId, target, portRunner, usePortDeviceTiming, fallbackRuntime, onStateChange)?.invoke()
 
             if (waitLocally) {
                 val runtimeSec = if (usePortDeviceTiming) target.runtime ?: fallbackRuntime ?: 0L else 0L
                 val waittimeSec = if (usePortDeviceTiming) target.waittime ?: 0L else 0L
-                JobTimingSupport.runRuntimeThenWait(runtimeSec, waittimeSec, onStateChange, shouldContinue)
+                JobTimingSupport.runRuntimeThenWait(
+                    runtimeSec = runtimeSec,
+                    waittimeSec = waittimeSec,
+                    onStateChange = onStateChange,
+                    shouldContinue = shouldContinue,
+                )
             }
         }
     }

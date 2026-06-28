@@ -52,13 +52,14 @@ class DirectRunJobWorker(
             readSensorsIfConfigured()
 
             val enabledPumps = pumps.filter { it.enable != false }
-            if (enabledPumps.isNotEmpty()) {
-                val pumpSimultaneous = JobPumpTimingSupport.isSimultaneousPumpMode(job.description, enabledPumps)
+            val staticPumps = enabledPumps.filter { it.runtime != -1L }
+            if (staticPumps.isNotEmpty()) {
+                val pumpSimultaneous = JobPumpTimingSupport.isSimultaneousPumpMode(job.description, staticPumps)
                 currentState = if (pumpSimultaneous) "direct run pumps (multi)" else "direct run pumps"
-                jobLog.info("Direct run job id=${job.id} running ${enabledPumps.size} pump(s)", currentState)
+                jobLog.info("Direct run job id=${job.id} running ${staticPumps.size} pump(s)", currentState)
                 JobPumpSupport.runPumps(
                     jobId = job.id,
-                    pumps = enabledPumps,
+                    pumps = staticPumps,
                     portRunner = portRunner,
                     shouldContinue = { isActive() },
                     simultaneous = pumpSimultaneous,
@@ -66,6 +67,7 @@ class DirectRunJobWorker(
                         currentState = phase
                         jobLog.info("Direct run job id=${job.id} pump $phase", phase)
                     },
+                    ports = ports,
                 )
             }
 
@@ -128,6 +130,7 @@ class DirectRunJobWorker(
             currentState,
         )
         enabledPorts.forEach { port -> logGpioTarget(port, portSimultaneous) }
+        val deferredPumps = enabledPumps.filter { it.runtime == -1L }
         JobPortSupport.runPorts(
             jobId = job.id,
             ports = enabledPorts,
@@ -140,6 +143,33 @@ class DirectRunJobWorker(
                 currentState = phase
                 jobLog.info("Direct run job id=${job.id} GPIO $phase", phase)
             },
+            onPortStart = { port ->
+                if (deferredPumps.isNotEmpty()) {
+                    val tempPumps = deferredPumps.map { pump ->
+                        JobPump(
+                            id = pump.id,
+                            job = pump.job,
+                            job_id = pump.job_id,
+                            device = pump.device,
+                            device_id = pump.device_id,
+                            port = pump.port,
+                            value = pump.value,
+                            runtime = port.runtime ?: 0L,
+                            enable = pump.enable,
+                        )
+                    }
+                    JobPumpSupport.runPumps(
+                        jobId = job.id,
+                        pumps = tempPumps,
+                        portRunner = portRunner,
+                        shouldContinue = { isActive() },
+                        simultaneous = false,
+                        onStateChange = { phase ->
+                            jobLog.info("Direct run job id=${job.id} pump $phase", phase)
+                        }
+                    )
+                }
+            }
         )
     }
 

@@ -57,6 +57,7 @@ class TaskService(
     private val jobRunMonitors = ConcurrentHashMap<Long, ReentrantLock>()
     private val jobRunConditions = ConcurrentHashMap<Long, Condition>()
     private val executor: ExecutorService = Executors.newVirtualThreadPerTaskExecutor()
+    private val waitingInGroup = ConcurrentHashMap.newKeySet<Long>()
 
     fun loadJobs(mac: String): List<Job> =
         jobService.findByMac(mac).filter { it.enable != false }
@@ -71,9 +72,6 @@ class TaskService(
         return try {
             if (checkAlreadyRun(worker)) {
                 logger.warn("Job ${worker.getJobId()} is already running")
-                false
-            } else if (!jobGroupRunService.canRunInGroup(worker.getJob(), runningList)) {
-                logger.debug("Job ${worker.getJobId()} blocked - group has another active job")
                 false
             } else {
                 startWorker(worker)
@@ -93,8 +91,7 @@ class TaskService(
     fun canRun(job: Job): Boolean =
         job.enable != false &&
             checkTimeService.checkTime(job) &&
-            !checkRun(job) &&
-            jobGroupRunService.canRunInGroup(job, runningList)
+            !checkRun(job)
 
     fun loadAndRunByMac(mac: String): Int =
         loadJobs(mac).count { job -> canRun(job) && runJob(job) }
@@ -212,9 +209,6 @@ class TaskService(
         if (freshJob.enable == false || !checkTimeService.checkTime(freshJob)) {
             return false
         }
-        if (!jobGroupRunService.canRunInGroup(freshJob, runningList)) {
-            return false
-        }
 
         val ports = (freshJob.ports?.takeIf { it.isNotEmpty() }
             ?: jobPortService.findEnabledByJobId(freshJob.id))
@@ -256,6 +250,7 @@ class TaskService(
         val lock = jobRunLock(jobId)
         val future = executor.submit {
             try {
+                waitForGroupExit(worker.getJob())
                 worker.run()
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -265,6 +260,10 @@ class TaskService(
             } finally {
                 worker.setRun(false)
                 markWorkerFinished(jobId)
+                runningList.remove(worker)
+                futures.remove(jobId)
+                finishedAt.remove(jobId)
+                queuedAt.remove(jobId)
                 lock.lock()
                 try {
                     jobRunCondition(jobId).signalAll()
@@ -301,6 +300,7 @@ class TaskService(
             if (future != null && future.isDone) {
                 logger.warn("Clearing stale running flag for job $jobId")
                 worker.setRun(false)
+                markWorkerFinished(jobId)
                 signalJobRunExit(jobId)
             }
         }
@@ -389,7 +389,7 @@ class TaskService(
             .map { it.toRunningTaskDto() }
             .filter { task ->
                 normalizedFilter == null ||
-                    JobTypeNames.matches(task.jobTypeName, normalizedFilter)
+                    JobTypeNames.matchesTaskFilter(task.jobTypeName, normalizedFilter)
             }
             .sortedWith(compareByDescending<RunningTaskDto> { it.running }.thenByDescending { it.startedAt })
         return RunningTasksResponse(
@@ -416,6 +416,7 @@ class TaskService(
         val resolvedJob = fresh ?: job
         val device = JobDeviceResolver.resolve(deviceService, resolvedJob.device, resolvedJob.device_id)
             ?: resolvedJob.device
+        val isWaitingQueue = waitingInGroup.contains(resolvedJob.id)
         return RunningTaskDto(
             jobId = getJobId(),
             jobName = resolvedJob.name,
@@ -424,7 +425,7 @@ class TaskService(
             deviceName = device?.name,
             jobTypeName = resolvedJob.jobtype?.name ?: job.jobtype?.name,
             running = runStatus(),
-            state = state(),
+            state = if (isWaitingQueue) "Queue" else state(),
             startedAt = startRun() ?: queuedAt[getJobId()],
         )
     }
@@ -444,7 +445,10 @@ class TaskService(
                 return@removeIf false
             }
             val finished = finishedAt[jobId]
-            if (finished == null || now - finished >= FINISHED_RETENTION_MS) {
+            if (finished == null) {
+                return@removeIf false
+            }
+            if (now - finished >= FINISHED_RETENTION_MS) {
                 futures.remove(jobId)
                 finishedAt.remove(jobId)
                 queuedAt.remove(jobId)
@@ -467,6 +471,41 @@ class TaskService(
     @PreDestroy
     fun shutdown() {
         executor.close()
+    }
+
+    private fun isGroupActivelyRunning(groupId: Long, excludeJobId: Long): Boolean {
+        return runningList.any { worker ->
+            worker.getJobId() != excludeJobId &&
+                worker.getJob().groupIdOrNull() == groupId &&
+                worker.runStatus() &&
+                !waitingInGroup.contains(worker.getJobId())
+        }
+    }
+
+    private fun waitForGroupExit(job: Job) {
+        val groupId = job.groupIdOrNull() ?: return
+        waitingInGroup.add(job.id)
+        try {
+            while (true) {
+                if (!isGroupActivelyRunning(groupId, job.id)) {
+                    val firstWaiting = runningList.firstOrNull { worker ->
+                        worker.getJob().groupIdOrNull() == groupId &&
+                            waitingInGroup.contains(worker.getJobId())
+                    }
+                    if (firstWaiting == null || firstWaiting.getJobId() == job.id) {
+                        break
+                    }
+                }
+                try {
+                    java.util.concurrent.TimeUnit.MILLISECONDS.sleep(200)
+                } catch (e: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    return
+                }
+            }
+        } finally {
+            waitingInGroup.remove(job.id)
+        }
     }
 
     companion object {

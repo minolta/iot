@@ -9,6 +9,7 @@ internal object JobTimingSupport {
         runtimeSec: Long,
         waittimeSec: Long,
         onStateChange: (String) -> Unit,
+        onWaitStart: (() -> Unit)? = null,
         shouldContinue: () -> Boolean = { true },
     ) {
         if (runtimeSec > 0 && shouldContinue()) {
@@ -16,6 +17,7 @@ internal object JobTimingSupport {
             sleepSeconds(runtimeSec, shouldContinue)
         }
         if (waittimeSec > 0 && shouldContinue()) {
+            onWaitStart?.invoke()
             onStateChange("waittime ${waittimeSec}s")
             sleepSeconds(waittimeSec, shouldContinue)
         }
@@ -34,12 +36,14 @@ internal object JobWorkerSupport {
     fun finishCycle(
         job: Job,
         onStateChange: (String) -> Unit,
+        onWaitStart: (() -> Unit)? = null,
         shouldContinue: () -> Boolean,
     ) {
         JobTimingSupport.runRuntimeThenWait(
             runtimeSec = job.runtime ?: 0L,
             waittimeSec = job.waittime ?: 0L,
             onStateChange = onStateChange,
+            onWaitStart = onWaitStart,
             shouldContinue = shouldContinue,
         )
         if (shouldContinue()) {

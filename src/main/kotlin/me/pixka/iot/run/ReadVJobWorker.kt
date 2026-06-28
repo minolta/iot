@@ -24,11 +24,13 @@ class ReadVJobWorker(
         logger.info("ReadV job id=${job.id} stopped - outside time range")
     }
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -42,6 +44,7 @@ class ReadVJobWorker(
 
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
@@ -67,7 +70,7 @@ class ReadVJobWorker(
             }
 
             readAndSaveVoltBatter(targets)
-            JobWorkerSupport.finishCycle(job, { setState(it) }) { isActive() }
+            JobWorkerSupport.finishCycle(job, { setState(it) }, { isWaiting = true }) { isActive() }
             if (isActive()) {
                 setState("ready")
             }
