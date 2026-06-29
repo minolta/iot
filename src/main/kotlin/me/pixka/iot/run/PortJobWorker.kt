@@ -154,7 +154,7 @@ class PortJobWorker(
                 portRunner = portRunner,
                 shouldContinue = { isActive() },
                 waitLocally = !simultaneous,
-                usePortDeviceTiming = true,
+                usePortDeviceTiming = false,
                 simultaneous = simultaneous,
                 fallbackRuntime = job.runtime,
                 onStateChange = { phase ->

@@ -119,6 +119,8 @@ class SolarRunJobWorker(
                 shouldContinue = { isActive() },
                 onStateChange = { phase -> updateState(phase) },
                 waitLocally = false,
+                usePortDeviceTiming = false,
+                fallbackRuntime = job.runtime,
             )
             finishCycle("completed: ports executed")
             logger.info("SolarRun job id=${job.id} completed - ports executed")
