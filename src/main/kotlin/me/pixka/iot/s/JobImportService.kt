@@ -138,6 +138,8 @@ class JobImportService(
             pump = job.pump
             tlow = job.tlow
             thigh = job.thigh
+            vlow = job.vlow
+            vhigh = job.vhigh
             priority = job.priority
             ports = job.ports?.map { port ->
                 JobImportPortRecord().apply {
@@ -204,6 +206,8 @@ class JobImportService(
         pump = record.pump,
         tlow = record.tlow,
         thigh = record.thigh,
+        vlow = record.vlow,
+        vhigh = record.vhigh,
         priority = record.priority,
         ports = record.ports?.map { toJobPort(it, device) },
         pumps = record.pumps?.map { toJobPump(it, device) },

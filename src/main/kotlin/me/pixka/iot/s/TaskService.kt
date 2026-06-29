@@ -22,6 +22,7 @@ import me.pixka.iot.run.ReadVJobWorker
 import me.pixka.iot.run.SolarCheckJobWorker
 import me.pixka.iot.run.SolarRunJobWorker
 import me.pixka.iot.run.TempJobWorker
+import me.pixka.iot.run.VtaskJobWorker
 import org.slf4j.LoggerFactory
 import org.springframework.scheduling.annotation.Scheduled
 import org.springframework.stereotype.Service
@@ -121,6 +122,12 @@ class TaskService(
 
     fun loadAndRunReadVJobs(): Int =
         loadReadVJobs().count { job -> canRun(job) && runJob(job) }
+
+    fun loadVtaskJobs(): List<Job> =
+        jobService.findEnabledByJobTypeName(VtaskJobWorker.JOB_TYPE_NAME)
+
+    fun loadAndRunVtaskJobs(): Int =
+        loadVtaskJobs().count { job -> canRun(job) && runJob(job) }
 
     fun loadReadPressureJobs(): List<Job> =
         ReadPressureJobWorker.JOB_TYPE_NAMES

@@ -23,6 +23,8 @@ class JobImportRecord {
     var pump: Long? = null
     var tlow: BigDecimal? = null
     var thigh: BigDecimal? = null
+    var vlow: BigDecimal? = null
+    var vhigh: BigDecimal? = null
     var priority: Int? = 0
     var ports: List<JobImportPortRecord>? = null
     var pumps: List<JobImportPumpRecord>? = null

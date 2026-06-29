@@ -55,6 +55,10 @@ class Job(
     var tlow: BigDecimal? = null,
     /** Maximum temperature to trigger port actions */
     var thigh: BigDecimal? = null,
+    /** Minimum voltage/vbatt to trigger port actions */
+    var vlow: BigDecimal? = null,
+    /** Maximum voltage/vbatt to trigger port actions */
+    var vhigh: BigDecimal? = null,
     var priority: Int? = 0,
     @ManyToOne
     @JoinColumn(name = "jobgroup_id")

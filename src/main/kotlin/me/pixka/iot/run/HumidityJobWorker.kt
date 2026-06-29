@@ -345,12 +345,13 @@ class HumidityJobWorker(
             sensorResults.add(result)
 
             if (!result.success) {
-                jobLog.warn(
-                    "Humidity job id=${job.id} sensor $label failed dev#${target.device_id} " +
-                        "url=$url error=${result.error}",
+                val errorMsg = "Sensor $label failed dev#${target.device_id} url=$url error=${result.error}"
+                currentState = "error: $errorMsg"
+                jobLog.error(
+                    "Humidity job id=${job.id} $errorMsg",
                     currentState,
                 )
-                return@forEach
+                throw RuntimeException("IO Error: $errorMsg")
             }
 
             val humidity = result.h?.toDouble()

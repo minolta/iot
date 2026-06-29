@@ -60,6 +60,18 @@ class JobWorkerFactory(
             HumidityJobWorker.JOB_TYPE_NAMES.any { JobTypeNames.matches(job.jobtype?.name, it) } ->
                 HumidityJobWorker(job, ports, pumps, sensors, checkTimeService, deviceService, jobLogService, devicePortRunner, deviceSensorReader)
 
+            JobTypeNames.matches(jobType, VtaskJobWorker.JOB_TYPE_NAME) ->
+                VtaskJobWorker(
+                    job,
+                    ports,
+                    sensors,
+                    checkTimeService,
+                    jobLogService,
+                    deviceService,
+                    devicePortRunner,
+                    deviceSensorReader,
+                )
+
             else ->
                 JobWorker(job, ports, sensors, devicePortRunner, deviceSensorReader)
         }

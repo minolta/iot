@@ -37,7 +37,7 @@ class DevicePortRunner(
             true
         } catch (e: Exception) {
             logger.error("Failed GPIO port $port on $ip url=$url: ${e.message}")
-            false
+            throw RuntimeException("Failed GPIO port $port on $ip url=$url: ${e.message}", e)
         }
     }
 
@@ -104,7 +104,7 @@ class DevicePortRunner(
             true
         } catch (e: Exception) {
             logger.error("Failed direct port $key on $host url=$url: ${e.message}")
-            false
+            throw RuntimeException("Failed direct port $key on $host url=$url: ${e.message}", e)
         }
     }
 

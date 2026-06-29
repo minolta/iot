@@ -111,6 +111,8 @@ class JobService(
         existing.pump = job.pump
         existing.tlow = job.tlow
         existing.thigh = job.thigh
+        existing.vlow = job.vlow
+        existing.vhigh = job.vhigh
         existing.priority = job.priority
         resolveJobGroup(job)?.let {
             existing.jobgroup = it

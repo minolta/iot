@@ -17,13 +17,20 @@ class DeviceHttpClient(
     fun getBody(url: String, readTimeoutMs: Long? = null): String? {
         val readMs = resolveReadTimeout(readTimeoutMs)
         logCall(url, readMs)
-        return client(readMs).get().uri(url).retrieve().body(String::class.java)
+        val response = client(readMs).get().uri(url).retrieve().toEntity(String::class.java)
+        if (response.statusCode.value() != 200) {
+            throw RuntimeException("HTTP call failed with status: ${response.statusCode.value()}")
+        }
+        return response.body
     }
 
     fun getVoid(url: String, readTimeoutMs: Long? = null) {
         val readMs = resolveReadTimeout(readTimeoutMs)
         logCall(url, readMs)
-        client(readMs).get().uri(url).retrieve().toBodilessEntity()
+        val response = client(readMs).get().uri(url).retrieve().toBodilessEntity()
+        if (response.statusCode.value() != 200) {
+            throw RuntimeException("HTTP call failed with status: ${response.statusCode.value()}")
+        }
     }
 
     /** Read timeout for /run?delay=N&wait=M — device may hold the connection until action completes. */
