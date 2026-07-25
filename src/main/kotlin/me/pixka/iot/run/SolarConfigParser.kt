@@ -13,6 +13,31 @@ internal object SolarConfigParser {
     /** notrun,10,11,12 */
     private val notRunPattern = Regex("""(?i)notrun\s*,\s*([\d,\s]+)""")
 
+    /** resetday,22 */
+    private val resetDayPattern = Regex("""(?i)resetday\s*,\s*(\d+)""")
+
+    fun parseResetDay(description: String?): Int? {
+        if (description.isNullOrBlank()) {
+            return null
+        }
+        return resetDayPattern.find(description)?.groupValues?.get(1)?.toIntOrNull()
+    }
+
+    fun updateDiffOffset(description: String, newDiff: BigDecimal): String {
+        val match = diffPattern.find(description)
+        return if (match != null) {
+            description.replaceRange(match.groups[1]!!.range, formatDecimal(newDiff))
+        } else {
+            if (description.isEmpty()) {
+                "diff,${formatDecimal(newDiff)}"
+            } else {
+                "$description|diff,${formatDecimal(newDiff)}"
+            }
+        }
+    }
+
+    private fun formatDecimal(value: BigDecimal): String = value.stripTrailingZeros().toPlainString()
+
     fun parseDiffOffset(description: String?): BigDecimal? {
         if (description.isNullOrBlank()) {
             return null

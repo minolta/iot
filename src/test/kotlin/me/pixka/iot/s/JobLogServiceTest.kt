@@ -19,6 +19,7 @@ class JobLogServiceTest {
             }
         },
         properties = JobLogProperties(),
+        systemConfigService = SystemConfigService(),
     )
 
     @Test
@@ -71,6 +72,7 @@ class JobLogServiceTest {
                 }
             },
             properties = JobLogProperties(maxPerJob = 3, maxTotal = 10),
+            systemConfigService = SystemConfigService(),
         )
 
         val first = limited.append(1L, "run", "one")!!
@@ -98,5 +100,29 @@ class JobLogServiceTest {
         assertEquals(1, deleted)
         assertEquals(1, service.findByJob(1L, 0, 10).size)
         assertEquals("second", service.findByJob(1L, 0, 10).first().message)
+    }
+
+    @Test
+    fun `append drops oldest entries when custom per-job limit is set`() {
+        val limited = JobLogService(
+            jobResolver = JobResolver { id: Long ->
+                when (id) {
+                    1L -> Job(id = 1, enable_logs = true, max_logs = 2)
+                    else -> null
+                }
+            },
+            properties = JobLogProperties(maxPerJob = 10, maxTotal = 20),
+            systemConfigService = SystemConfigService(),
+        )
+
+        val first = limited.append(1L, "run", "one")!!
+        limited.append(1L, "run", "two")
+        limited.append(1L, "run", "three")
+
+        val logs = limited.findByJob(1L, 0, 10)
+        val messages = logs.mapNotNull { it.message }.toSet()
+        assertEquals(2, logs.size)
+        assertEquals(setOf("two", "three"), messages)
+        assertNull(limited.find(first.id))
     }
 }

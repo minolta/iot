@@ -437,7 +437,7 @@ class TaskService(
         )
     }
 
-    @Scheduled(fixedDelay = 5_000, initialDelay = 1_000)
+    @Scheduled(fixedDelayString = "\${iot.runner.clean-fixed-delay-ms:5000}", initialDelay = 1_000)
     fun removeFinishedJobs(): List<JobRunInterface> {
         clearStaleRunningFlags()
         val now = System.currentTimeMillis()

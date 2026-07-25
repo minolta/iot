@@ -4,16 +4,19 @@ import me.pixka.iot.d.Job
 import me.pixka.iot.o.SolarCheckResult
 import me.pixka.iot.o.SolarReadingResult
 import me.pixka.iot.o.SolarRunState
+import me.pixka.iot.r.JobRepository
 import me.pixka.iot.run.SolarConfigParser
 import org.slf4j.LoggerFactory
 import org.springframework.stereotype.Service
 import java.math.BigDecimal
+import java.time.LocalDate
 import java.util.concurrent.atomic.AtomicReference
 
 @Service
 class SolarService(
     private val deviceSolarReader: DeviceSolarReader,
     private val readVDataService: ReadVDataService,
+    private val jobRepository: JobRepository,
 ) {
     private val runState = AtomicReference(SolarRunState())
 
@@ -46,7 +49,11 @@ class SolarService(
         return evaluate(job, deviceSolarReader.readSolar(device))
     }
 
-    fun evaluate(job: Job, reading: SolarReadingResult): SolarCheckResult {
+    fun evaluate(
+        job: Job,
+        reading: SolarReadingResult,
+        dayOfMonth: Int = LocalDate.now().dayOfMonth
+    ): SolarCheckResult {
         if (!reading.success) {
             return SolarCheckResult(
                 canRun = false,
@@ -71,10 +78,28 @@ class SolarService(
                 error = "Solar rang is required in description (diff,-590|rang,200) or job.hlow",
             )
 
-        val statusValue = diff.add(diffOffset)
+        var finalDiffOffset = diffOffset
+        var statusValue = diff.add(diffOffset)
+
+        val resetDay = SolarConfigParser.parseResetDay(job.description)
+        if (resetDay != null && resetDay == dayOfMonth) {
+            val newDiffOffset = if (diffOffset < BigDecimal.ZERO) {
+                diffOffset.subtract(statusValue)
+            } else {
+                diffOffset.add(statusValue)
+            }
+            if (newDiffOffset.compareTo(diffOffset) != 0) {
+                val newDesc = SolarConfigParser.updateDiffOffset(job.description ?: "", newDiffOffset)
+                job.description = newDesc
+                jobRepository.saveAndFlush(job)
+                finalDiffOffset = newDiffOffset
+                statusValue = diff.add(newDiffOffset)
+            }
+        }
+
         val canRun = statusValue.compareTo(hlow) > 0
         val readVStatus = readVDataService.formatForStatus(readVDataService.latestReadingsForSolar(job))
-        val status = formatStatus(reading, diff, diffOffset, hlow, statusValue, canRun, readVStatus)
+        val status = formatStatus(reading, diff, finalDiffOffset, hlow, statusValue, canRun, readVStatus)
 
         return SolarCheckResult(
             canRun = canRun,

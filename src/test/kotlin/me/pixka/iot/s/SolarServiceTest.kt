@@ -1,0 +1,102 @@
+package me.pixka.iot.s
+
+import me.pixka.iot.d.Job
+import me.pixka.iot.o.SolarReadingResult
+import me.pixka.iot.r.JobRepository
+import me.pixka.iot.run.SolarConfigParser
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.mockito.Mockito.`when`
+import org.mockito.Mockito.mock
+import org.mockito.Mockito.verify
+import org.mockito.Mockito.verifyNoInteractions
+import org.mockito.Mockito.times
+import java.math.BigDecimal
+
+class SolarServiceTest {
+
+    private val deviceSolarReader = mock(DeviceSolarReader::class.java)
+    private val readVDataService = mock(ReadVDataService::class.java)
+    private val jobRepository = mock(JobRepository::class.java)
+
+    private val service = SolarService(deviceSolarReader, readVDataService, jobRepository)
+
+    @Test
+    fun `parseResetDay parses correctly`() {
+        assertEquals(22, SolarConfigParser.parseResetDay("resetday,22|diff,-1000"))
+        assertEquals(null, SolarConfigParser.parseResetDay("diff,-1000"))
+    }
+
+    @Test
+    fun `updateDiffOffset updates or appends correctly`() {
+        assertEquals("resetday,22|diff,-1200", SolarConfigParser.updateDiffOffset("resetday,22|diff,-1000", BigDecimal("-1200")))
+        assertEquals("diff,500", SolarConfigParser.updateDiffOffset("", BigDecimal("500")))
+    }
+
+    @Test
+    fun `evaluate does not update DB if no resetday in description`() {
+        val job = Job(description = "diff,-1000|rang,200")
+        val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
+
+        val result = service.evaluate(job, reading, dayOfMonth = 22)
+
+        assertEquals(BigDecimal("200"), result.statusValue)
+        verifyNoInteractions(jobRepository)
+    }
+
+    @Test
+    fun `evaluate does not update DB if resetday does not match current day`() {
+        val job = Job(description = "resetday,22|diff,-1000|rang,200")
+        val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
+
+        val result = service.evaluate(job, reading, dayOfMonth = 21)
+
+        assertEquals(BigDecimal("200"), result.statusValue)
+        verifyNoInteractions(jobRepository)
+    }
+
+    @Test
+    fun `evaluate updates DB on resetday when statusValue is non-zero (negative diff)`() {
+        val job = Job(id = 1L, description = "resetday,22|diff,-1000|rang,200")
+        val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
+
+        val result = service.evaluate(job, reading, dayOfMonth = 22)
+
+        // diffOffset = -1000, statusValue = 200, reset day matches.
+        // newDiffOffset = -1000 - 200 = -1200.
+        // new statusValue = 1200 + (-1200) = 0.
+        assertEquals(BigDecimal("0"), result.statusValue)
+        assertEquals("resetday,22|diff,-1200|rang,200", job.description)
+        verify(jobRepository, times(1)).saveAndFlush(job)
+    }
+
+    @Test
+    fun `evaluate updates DB on resetday when statusValue is non-zero (positive diff)`() {
+        val job = Job(id = 1L, description = "resetday,22|diff,1000|rang,200")
+        val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
+
+        val result = service.evaluate(job, reading, dayOfMonth = 22)
+
+        // diffOffset = 1000, statusValue = 2200, reset day matches.
+        // newDiffOffset = 1000 + 2200 = 3200.
+        // new statusValue = 1200 + 3200 = 4400.
+        assertEquals(BigDecimal("4400"), result.statusValue)
+        assertEquals("resetday,22|diff,3200|rang,200", job.description)
+        verify(jobRepository, times(1)).saveAndFlush(job)
+    }
+
+    @Test
+    fun `evaluate does not write to DB if newDiffOffset is same as diffOffset`() {
+        val job = Job(id = 1L, description = "resetday,22|diff,-1000|rang,200")
+        // statusValue = 0, so newDiffOffset = -1000 - 0 = -1000
+        val reading = SolarReadingResult(success = true, epp = BigDecimal("1000"), epn = BigDecimal("0"))
+
+        val result = service.evaluate(job, reading, dayOfMonth = 22)
+
+        assertEquals(BigDecimal("0"), result.statusValue)
+        assertEquals("resetday,22|diff,-1000|rang,200", job.description)
+        verifyNoInteractions(jobRepository)
+    }
+}

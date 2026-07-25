@@ -96,6 +96,30 @@ class FwService(
         return saved
     }
 
+    fun delete(id: Long) {
+        val release = fwReleaseRepository.findById(id).orElseThrow {
+            ResponseStatusException(HttpStatus.NOT_FOUND, "Firmware release not found")
+        }
+        val path = release.name?.trim().orEmpty()
+        if (path.isNotEmpty()) {
+            try {
+                val file = File(path)
+                if (file.exists() && file.isFile) {
+                    if (file.delete()) {
+                        logger.info("Deleted firmware file from disk: $path")
+                    } else {
+                        logger.warn("Could not delete firmware file from disk: $path")
+                    }
+                }
+            } catch (e: Exception) {
+                logger.error("Error deleting firmware file $path: ${e.message}", e)
+            }
+        }
+        fwReleaseRepository.delete(release)
+        logger.info("Deleted firmware release id=$id app=${release.app?.name} ver=${release.ver}")
+    }
+
+
     fun resolveFile(release: FwRelease): File {
         val path = release.name?.trim().orEmpty()
         if (path.isEmpty()) {

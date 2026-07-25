@@ -1,6 +1,6 @@
 #FileLock
-#Mon Jun 29 19:14:30 GMT+07:00 2026
-hostName=DESKTOP-AH73PLF
-id=19f134d5686e99570fa1d529b131aeae96256c9ad6d
+#Tue Jul 21 08:34:07 GMT+07:00 2026
+hostName=DESKTOP-AH73PLF.mshome.net
+id=19f824f09268a3fe02d29ed420c7708daef8ebedec6
 method=file
-server=172.18.224.1\:32925
+server=172.22.144.1\:45349

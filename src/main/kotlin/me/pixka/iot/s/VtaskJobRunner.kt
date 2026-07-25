@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 class VtaskJobRunner(
     private val taskService: TaskService,
 ) {
-    @Scheduled(fixedDelay = 1_000, initialDelay = 5_000)
+    @Scheduled(fixedDelayString = "\${iot.runner.fixed-delay-ms:1000}", initialDelay = 5_000)
     fun runVtaskJobs() {
         val started = taskService.loadAndRunVtaskJobs()
         if (started > 0) {

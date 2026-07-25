@@ -37,6 +37,8 @@ class Job(
     var enable: Boolean? = true,
     /** When true, job run events are kept in memory for the job log API */
     var enable_logs: Boolean? = false,
+    /** Custom log limit for this job (overrides default maxPerJob) */
+    var max_logs: Int? = null,
     var runtime: Long? = null,
     var waittime: Long? = null,
     var sdate: Date? = null,

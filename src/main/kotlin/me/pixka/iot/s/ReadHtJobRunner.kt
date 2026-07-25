@@ -8,7 +8,7 @@ import org.springframework.stereotype.Component
 class ReadHtJobRunner(
     private val taskService: TaskService,
 ) {
-    @Scheduled(fixedDelay = 1_000, initialDelay = 4_000)
+    @Scheduled(fixedDelayString = "\${iot.runner.fixed-delay-ms:1000}", initialDelay = 4_000)
     fun runReadHtJobs() {
         val started = taskService.loadAndRunReadHtJobs()
         if (started > 0) {

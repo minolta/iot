@@ -12,10 +12,18 @@ import java.util.concurrent.atomic.AtomicLong
 @Service
 class JobLogService(
     private val jobResolver: JobResolver,
-    properties: JobLogProperties,
+    private val properties: JobLogProperties,
+    private val systemConfigService: SystemConfigService,
 ) {
-    private val maxPerJob: Int = properties.maxPerJob.coerceAtLeast(1)
-    private val maxTotal: Int = properties.maxTotal.coerceAtLeast(maxPerJob)
+    fun getMaxPerJob(): Int {
+        return systemConfigService.getInt("joblog.max_per_job", properties.maxPerJob).coerceAtLeast(1)
+    }
+
+    fun getMaxTotal(): Int {
+        val maxPerJobVal = getMaxPerJob()
+        return systemConfigService.getInt("joblog.max_total", properties.maxTotal).coerceAtLeast(maxPerJobVal)
+    }
+
     private val nextId = AtomicLong(1)
     private val logsById = ConcurrentHashMap<Long, JobLog>()
     private val logsByJob = ConcurrentHashMap<Long, ConcurrentLinkedDeque<JobLog>>()
@@ -36,7 +44,8 @@ class JobLogService(
         )
         logsById[entry.id] = entry
         logsByJob.computeIfAbsent(jobId) { ConcurrentLinkedDeque() }.addLast(entry)
-        trimAfterAppend(jobId)
+        val limit = (job.max_logs ?: getMaxPerJob()).coerceAtLeast(1)
+        trimAfterAppend(jobId, limit)
         return entry
     }
 
@@ -101,13 +110,14 @@ class JobLogService(
         return JobLogCountResult(total = total, matching = matching)
     }
 
-    private fun trimAfterAppend(jobId: Long) {
+    private fun trimAfterAppend(jobId: Long, limit: Int) {
         val jobLogs = logsByJob[jobId] ?: return
-        while (jobLogs.size > maxPerJob) {
+        while (jobLogs.size > limit) {
             val removed = jobLogs.pollFirst() ?: break
             logsById.remove(removed.id)
         }
-        while (logsById.size > maxTotal) {
+        val maxTotalVal = getMaxTotal()
+        while (logsById.size > maxTotalVal) {
             evictOldest() ?: break
         }
     }

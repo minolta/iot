@@ -100,6 +100,7 @@ class JobService(
         existing.description = job.description
         existing.enable = job.enable
         existing.enable_logs = job.enable_logs
+        existing.max_logs = job.max_logs
         existing.runtime = job.runtime
         existing.waittime = job.waittime
         existing.sdate = job.sdate
