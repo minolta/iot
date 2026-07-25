@@ -30,9 +30,21 @@ class SolarServiceTest {
     }
 
     @Test
+    fun `parseLastStatus parses correctly`() {
+        assertEquals(BigDecimal("200"), SolarConfigParser.parseLastStatus("resetday,22|diff,-1000|laststatus,200"))
+        assertEquals(null, SolarConfigParser.parseLastStatus("diff,-1000"))
+    }
+
+    @Test
     fun `updateDiffOffset updates or appends correctly`() {
         assertEquals("resetday,22|diff,-1200", SolarConfigParser.updateDiffOffset("resetday,22|diff,-1000", BigDecimal("-1200")))
         assertEquals("diff,500", SolarConfigParser.updateDiffOffset("", BigDecimal("500")))
+    }
+
+    @Test
+    fun `updateLastStatus updates or appends correctly`() {
+        assertEquals("resetday,22|diff,-1000|laststatus,200", SolarConfigParser.updateLastStatus("resetday,22|diff,-1000", BigDecimal("200")))
+        assertEquals("laststatus,200", SolarConfigParser.updateLastStatus("", BigDecimal("200")))
     }
 
     @Test
@@ -68,7 +80,7 @@ class SolarServiceTest {
         // newDiffOffset = -1000 - 200 = -1200.
         // new statusValue = 1200 + (-1200) = 0.
         assertEquals(BigDecimal("0"), result.statusValue)
-        assertEquals("resetday,22|diff,-1200|rang,200", job.description)
+        assertEquals("resetday,22|diff,-1200|rang,200|laststatus,200", job.description)
         verify(jobRepository, times(1)).saveAndFlush(job)
     }
 
@@ -83,7 +95,7 @@ class SolarServiceTest {
         // newDiffOffset = 1000 + 2200 = 3200.
         // new statusValue = 1200 + 3200 = 4400.
         assertEquals(BigDecimal("4400"), result.statusValue)
-        assertEquals("resetday,22|diff,3200|rang,200", job.description)
+        assertEquals("resetday,22|diff,3200|rang,200|laststatus,2200", job.description)
         verify(jobRepository, times(1)).saveAndFlush(job)
     }
 

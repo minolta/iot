@@ -89,7 +89,8 @@ class SolarService(
                 diffOffset.add(statusValue)
             }
             if (newDiffOffset.compareTo(diffOffset) != 0) {
-                val newDesc = SolarConfigParser.updateDiffOffset(job.description ?: "", newDiffOffset)
+                var newDesc = SolarConfigParser.updateDiffOffset(job.description ?: "", newDiffOffset)
+                newDesc = SolarConfigParser.updateLastStatus(newDesc, statusValue)
                 job.description = newDesc
                 jobRepository.saveAndFlush(job)
                 finalDiffOffset = newDiffOffset

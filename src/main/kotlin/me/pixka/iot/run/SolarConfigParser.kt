@@ -16,6 +16,9 @@ internal object SolarConfigParser {
     /** resetday,22 */
     private val resetDayPattern = Regex("""(?i)resetday\s*,\s*(\d+)""")
 
+    /** laststatus,200 */
+    private val lastStatusPattern = Regex("""(?i)laststatus\s*,\s*(-?\d+(?:\.\d+)?)""")
+
     fun parseResetDay(description: String?): Int? {
         if (description.isNullOrBlank()) {
             return null
@@ -36,7 +39,27 @@ internal object SolarConfigParser {
         }
     }
 
+    fun updateLastStatus(description: String, statusValue: BigDecimal): String {
+        val match = lastStatusPattern.find(description)
+        return if (match != null) {
+            description.replaceRange(match.groups[1]!!.range, formatDecimal(statusValue))
+        } else {
+            if (description.isEmpty()) {
+                "laststatus,${formatDecimal(statusValue)}"
+            } else {
+                "$description|laststatus,${formatDecimal(statusValue)}"
+            }
+        }
+    }
+
     private fun formatDecimal(value: BigDecimal): String = value.stripTrailingZeros().toPlainString()
+
+    fun parseLastStatus(description: String?): BigDecimal? {
+        if (description.isNullOrBlank()) {
+            return null
+        }
+        return lastStatusPattern.find(description)?.groupValues?.get(1)?.toBigDecimalOrNull()
+    }
 
     fun parseDiffOffset(description: String?): BigDecimal? {
         if (description.isNullOrBlank()) {
