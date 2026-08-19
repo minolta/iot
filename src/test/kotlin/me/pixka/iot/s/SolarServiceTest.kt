@@ -48,6 +48,19 @@ class SolarServiceTest {
     }
 
     @Test
+    fun `parseLastReset parses correctly`() {
+        assertEquals(java.time.LocalDate.parse("2026-08-10"), SolarConfigParser.parseLastReset("resetday,22|lastreset,2026-08-10|diff,-1000"))
+        assertEquals(null, SolarConfigParser.parseLastReset("diff,-1000"))
+    }
+
+    @Test
+    fun `updateLastReset updates or appends correctly`() {
+        val today = java.time.LocalDate.now()
+        assertEquals("resetday,22|diff,-1000|lastreset,$today", SolarConfigParser.updateLastReset("resetday,22|diff,-1000", today))
+        assertEquals("resetday,22|diff,-1000|lastreset,$today", SolarConfigParser.updateLastReset("resetday,22|diff,-1000|lastreset,2026-08-10", today))
+    }
+
+    @Test
     fun `evaluate does not update DB if no resetday in description`() {
         val job = Job(description = "diff,-1000|rang,200")
         val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
@@ -71,6 +84,7 @@ class SolarServiceTest {
 
     @Test
     fun `evaluate updates DB on resetday when statusValue is non-zero (negative diff)`() {
+        val today = java.time.LocalDate.now()
         val job = Job(id = 1L, description = "resetday,22|diff,-1000|rang,200")
         val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
 
@@ -80,12 +94,13 @@ class SolarServiceTest {
         // newDiffOffset = -1000 - 200 = -1200.
         // new statusValue = 1200 + (-1200) = 0.
         assertEquals(BigDecimal("0"), result.statusValue)
-        assertEquals("resetday,22|diff,-1200|rang,200|laststatus,200", job.description)
+        assertEquals("resetday,22|diff,-1200|rang,200|laststatus,200|lastreset,$today", job.description)
         verify(jobRepository, times(1)).saveAndFlush(job)
     }
 
     @Test
     fun `evaluate updates DB on resetday when statusValue is non-zero (positive diff)`() {
+        val today = java.time.LocalDate.now()
         val job = Job(id = 1L, description = "resetday,22|diff,1000|rang,200")
         val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
 
@@ -95,12 +110,26 @@ class SolarServiceTest {
         // newDiffOffset = 1000 + 2200 = 3200.
         // new statusValue = 1200 + 3200 = 4400.
         assertEquals(BigDecimal("4400"), result.statusValue)
-        assertEquals("resetday,22|diff,3200|rang,200|laststatus,2200", job.description)
+        assertEquals("resetday,22|diff,3200|rang,200|laststatus,2200|lastreset,$today", job.description)
         verify(jobRepository, times(1)).saveAndFlush(job)
     }
 
     @Test
-    fun `evaluate does not write to DB if newDiffOffset is same as diffOffset`() {
+    fun `evaluate suppresses reset if already reset today or yesterday`() {
+        val today = java.time.LocalDate.now()
+        val job = Job(id = 1L, description = "resetday,22|diff,-1000|rang,200|lastreset,$today")
+        val reading = SolarReadingResult(success = true, epp = BigDecimal("1200"), epn = BigDecimal("0"))
+
+        val result = service.evaluate(job, reading, dayOfMonth = 22)
+
+        // Reset suppressed because lastreset is today
+        assertEquals(BigDecimal("200"), result.statusValue)
+        verifyNoInteractions(jobRepository)
+    }
+
+    @Test
+    fun `evaluate saves lastreset on resetday even if newDiffOffset is same as diffOffset`() {
+        val today = java.time.LocalDate.now()
         val job = Job(id = 1L, description = "resetday,22|diff,-1000|rang,200")
         // statusValue = 0, so newDiffOffset = -1000 - 0 = -1000
         val reading = SolarReadingResult(success = true, epp = BigDecimal("1000"), epn = BigDecimal("0"))
@@ -108,7 +137,7 @@ class SolarServiceTest {
         val result = service.evaluate(job, reading, dayOfMonth = 22)
 
         assertEquals(BigDecimal("0"), result.statusValue)
-        assertEquals("resetday,22|diff,-1000|rang,200", job.description)
-        verifyNoInteractions(jobRepository)
+        assertEquals("resetday,22|diff,-1000|rang,200|laststatus,0|lastreset,$today", job.description)
+        verify(jobRepository, times(1)).saveAndFlush(job)
     }
 }

@@ -8,8 +8,11 @@ class JobImportRecord {
     var name: String? = null
     var description: String? = null
     var device: JobImportDeviceRef? = null
+    var device_id: Long? = null
     var jobtype: JobImportJobTypeRef? = null
+    var jobtype_id: Long? = null
     var jobgroup: JobImportJobGroupRef? = null
+    var jobgroup_id: Long? = null
     var enable: Boolean? = true
     var enable_logs: Boolean? = false
     var max_logs: Int? = null
@@ -55,6 +58,7 @@ data class JobImportJobGroupRef(
 @JsonIgnoreProperties(ignoreUnknown = true)
 class JobImportPortRecord {
     var device: JobImportDeviceRef? = null
+    var device_id: Long? = null
     var port: String? = null
     var logic: String? = null
     var value: Int? = null
@@ -67,6 +71,7 @@ class JobImportPortRecord {
 @JsonIgnoreProperties(ignoreUnknown = true)
 class JobImportPumpRecord {
     var device: JobImportDeviceRef? = null
+    var device_id: Long? = null
     var port: String? = null
     var value: Int? = 1
     var runtime: Long? = null
@@ -77,6 +82,7 @@ class JobImportPumpRecord {
 @JsonIgnoreProperties(ignoreUnknown = true)
 class JobImportSensorRecord {
     var device: JobImportDeviceRef? = null
+    var device_id: Long? = null
     var name: String? = null
     var sensorType: String? = "humidity"
     var readPath: String? = "/"

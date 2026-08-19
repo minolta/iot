@@ -83,16 +83,23 @@ class SolarService(
 
         val resetDay = SolarConfigParser.parseResetDay(job.description)
         if (resetDay != null && resetDay == dayOfMonth) {
-            val newDiffOffset = if (diffOffset < BigDecimal.ZERO) {
-                diffOffset.subtract(statusValue)
-            } else {
-                diffOffset.add(statusValue)
-            }
-            if (newDiffOffset.compareTo(diffOffset) != 0) {
+            val today = LocalDate.now()
+            val lastReset = SolarConfigParser.parseLastReset(job.description)
+            val alreadyResetToday = lastReset != null && (lastReset == today || lastReset.isAfter(today.minusDays(1)))
+
+            if (!alreadyResetToday) {
+                val newDiffOffset = if (diffOffset < BigDecimal.ZERO) {
+                    diffOffset.subtract(statusValue)
+                } else {
+                    diffOffset.add(statusValue)
+                }
                 var newDesc = SolarConfigParser.updateDiffOffset(job.description ?: "", newDiffOffset)
                 newDesc = SolarConfigParser.updateLastStatus(newDesc, statusValue)
-                job.description = newDesc
-                jobRepository.saveAndFlush(job)
+                newDesc = SolarConfigParser.updateLastReset(newDesc, today)
+                if (newDesc != job.description) {
+                    job.description = newDesc
+                    jobRepository.saveAndFlush(job)
+                }
                 finalDiffOffset = newDiffOffset
                 statusValue = diff.add(newDiffOffset)
             }

@@ -16,8 +16,23 @@ internal object SolarConfigParser {
     /** resetday,22 */
     private val resetDayPattern = Regex("""(?i)resetday\s*,\s*(\d+)""")
 
+    /** lastreset,2026-08-10 */
+    private val lastResetPattern = Regex("""(?i)lastreset\s*,\s*(\d{4}-\d{2}-\d{2})""")
+
     /** laststatus,200 */
     private val lastStatusPattern = Regex("""(?i)laststatus\s*,\s*(-?\d+(?:\.\d+)?)""")
+
+    fun parseLastReset(description: String?): LocalDate? {
+        if (description.isNullOrBlank()) {
+            return null
+        }
+        val dateStr = lastResetPattern.find(description)?.groupValues?.get(1) ?: return null
+        return try {
+            LocalDate.parse(dateStr)
+        } catch (_: Exception) {
+            null
+        }
+    }
 
     fun parseResetDay(description: String?): Int? {
         if (description.isNullOrBlank()) {
@@ -48,6 +63,20 @@ internal object SolarConfigParser {
                 "laststatus,${formatDecimal(statusValue)}"
             } else {
                 "$description|laststatus,${formatDecimal(statusValue)}"
+            }
+        }
+    }
+
+    fun updateLastReset(description: String, date: LocalDate): String {
+        val match = lastResetPattern.find(description)
+        val dateStr = date.toString()
+        return if (match != null) {
+            description.replaceRange(match.groups[1]!!.range, dateStr)
+        } else {
+            if (description.isEmpty()) {
+                "lastreset,$dateStr"
+            } else {
+                "$description|lastreset,$dateStr"
             }
         }
     }
