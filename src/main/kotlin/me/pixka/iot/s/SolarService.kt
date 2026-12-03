@@ -42,6 +42,129 @@ class SolarService(
         return result
     }
 
+    fun checkAndNotifyDualSensor(job: Job, sensors: List<me.pixka.iot.d.JobSensor>): SolarCheckResult {
+        val result = evaluateDualSensor(job, sensors)
+        notifyWorkers(job.id, result)
+        return result
+    }
+
+    fun evaluateDualSensor(
+        job: Job,
+        sensors: List<me.pixka.iot.d.JobSensor>,
+        dayOfMonth: Int = LocalDate.now().dayOfMonth
+    ): SolarCheckResult {
+        val enabledSensors = sensors.filter { it.enable != false }
+        var solarSensor = enabledSensors.find { it.name?.trim()?.lowercase()?.contains("solar") == true }
+        var peaSensor = enabledSensors.find { it.name?.trim()?.lowercase()?.contains("pea") == true }
+
+        if (solarSensor == null || peaSensor == null) {
+            if (enabledSensors.size >= 2) {
+                solarSensor = solarSensor ?: enabledSensors[0]
+                peaSensor = peaSensor ?: enabledSensors[1]
+            } else {
+                return SolarCheckResult(
+                    canRun = false,
+                    error = "Dual sensor solar check requires 2 sensors (labeled 'solar' and 'pea')",
+                )
+            }
+        }
+
+        val solarDevice = solarSensor.device ?: job.device
+        val peaDevice = peaSensor.device ?: job.device
+
+        if (solarDevice == null || peaDevice == null) {
+            return SolarCheckResult(
+                canRun = false,
+                error = "Missing device for solar/pea sensors",
+            )
+        }
+
+        val (peaE, peaError) = deviceSolarReader.readFieldValue(peaDevice, peaSensor.readPath ?: "/", "e")
+        if (peaError != null || peaE == null) {
+            return SolarCheckResult(
+                canRun = false,
+                error = peaError ?: "Failed reading 'e' from PEA sensor",
+            )
+        }
+
+        val (solarFields, solarError) = deviceSolarReader.readFields(solarDevice, solarSensor.readPath ?: "/", "e", "ted")
+        if (solarError != null || solarFields == null || solarFields["e"] == null) {
+            return SolarCheckResult(
+                canRun = false,
+                error = solarError ?: "Failed reading 'e' from Solar sensor",
+            )
+        }
+        val solarE = solarFields["e"]!!
+        val solarTed = solarFields["ted"] ?: BigDecimal.ZERO
+
+        var lastTed = SolarConfigParser.parseLastTed(job.description) ?: BigDecimal.ZERO
+        val resetDay = SolarConfigParser.parseResetDay(job.description)
+
+        if (resetDay != null && resetDay == dayOfMonth) {
+
+            //ตรวจสอบว่าวันนี้ตรงกับ reset day ยังถ้าตรง
+            //TODO ตรวจสอบว่าเดือนนี้ มี 31 วันหรือไม่ถ้ามี update range 50+30  ถ้าไม่ใช่ 50+40
+            val today = LocalDate.now()
+            val lastReset = SolarConfigParser.parseLastReset(job.description)
+            val alreadyResetToday = lastReset != null && (lastReset == today || lastReset.isAfter(today.minusDays(1)))
+
+            if (!alreadyResetToday) {
+                lastTed = solarTed
+                var newDesc = SolarConfigParser.updateLastTed(job.description ?: "", lastTed)
+                newDesc = SolarConfigParser.updateLastReset(newDesc, today)
+                if (newDesc != job.description) {
+                    job.description = newDesc
+                    jobRepository.saveAndFlush(job)
+                }
+            }
+        }
+
+        val effectiveSolarTed = solarTed.subtract(lastTed).coerceAtLeast(BigDecimal.ZERO)
+        val realPea = peaE.subtract(effectiveSolarTed)
+
+        val result = realPea.subtract(solarE)
+        val diffOffset = resolveDiffOffset(job)
+        val statusValue = result.add(diffOffset)
+        val hlow = resolveHlow(job) ?: BigDecimal.ZERO
+
+        if (resetDay != null && resetDay == dayOfMonth) {
+            val updatedDesc = SolarConfigParser.updateLastStatus(job.description ?: "", statusValue)
+            if (updatedDesc != job.description) {
+                job.description = updatedDesc
+                jobRepository.saveAndFlush(job)
+            }
+        }
+
+        val canRun = statusValue.compareTo(hlow) > 0
+        val readVStatus = readVDataService.formatForStatus(readVDataService.latestReadingsForSolar(job))
+
+        val parts = mutableListOf<String>()
+        parts.add("pea_e=${formatDecimal(peaE)}")
+        if (solarTed.compareTo(BigDecimal.ZERO) != 0) {
+            parts.add("solar_ted=${formatDecimal(solarTed)}")
+            if (lastTed.compareTo(BigDecimal.ZERO) != 0) {
+                parts.add("lastted=${formatDecimal(lastTed)}")
+            }
+            parts.add("real_pea=${formatDecimal(realPea)}")
+        }
+        parts.add("solar_e=${formatDecimal(solarE)}")
+        parts.add("pea-solar=${formatDecimal(result)}")
+        parts.add("diff=${formatDecimal(diffOffset)}")
+        parts.add("status=${formatDecimal(statusValue)}")
+        parts.add("rang=${formatDecimal(hlow)}")
+        parts.add("canRun=$canRun")
+        readVStatus?.let { parts.add(it) }
+        val statusStr = parts.joinToString(" ")
+
+        return SolarCheckResult(
+            canRun = canRun,
+            status = statusStr,
+            diff = diffOffset,
+            statusValue = statusValue,
+            hlow = hlow,
+        )
+    }
+
     fun check(job: Job): SolarCheckResult {
         val device = job.device
             ?: return SolarCheckResult(canRun = false, error = "Job device not configured")

@@ -22,6 +22,9 @@ internal object SolarConfigParser {
     /** laststatus,200 */
     private val lastStatusPattern = Regex("""(?i)laststatus\s*,\s*(-?\d+(?:\.\d+)?)""")
 
+    /** lastted,123.45 or peated,123.45 */
+    private val lastTedPattern = Regex("""(?i)(?:lastted|peated)\s*,\s*(-?\d+(?:\.\d+)?)""")
+
     fun parseLastReset(description: String?): LocalDate? {
         if (description.isNullOrBlank()) {
             return null
@@ -88,6 +91,26 @@ internal object SolarConfigParser {
             return null
         }
         return lastStatusPattern.find(description)?.groupValues?.get(1)?.toBigDecimalOrNull()
+    }
+
+    fun parseLastTed(description: String?): BigDecimal? {
+        if (description.isNullOrBlank()) {
+            return null
+        }
+        return lastTedPattern.find(description)?.groupValues?.get(1)?.toBigDecimalOrNull()
+    }
+
+    fun updateLastTed(description: String, lastTed: BigDecimal): String {
+        val match = lastTedPattern.find(description)
+        return if (match != null) {
+            description.replaceRange(match.groups[1]!!.range, formatDecimal(lastTed))
+        } else {
+            if (description.isEmpty()) {
+                "lastted,${formatDecimal(lastTed)}"
+            } else {
+                "$description|lastted,${formatDecimal(lastTed)}"
+            }
+        }
     }
 
     fun parseDiffOffset(description: String?): BigDecimal? {

@@ -5,7 +5,9 @@ import me.pixka.iot.d.JobPort
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.o.SensorReadResult
 import me.pixka.iot.s.DevicePortRunner
+import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
+import me.pixka.iot.s.DeviceService
 import org.slf4j.LoggerFactory
 import java.util.Date
 
@@ -15,6 +17,8 @@ class JobWorker(
     private val sensors: List<JobSensor> = emptyList(),
     private val portRunner: DevicePortRunner? = null,
     private val sensorReader: DeviceSensorReader? = null,
+    private val deviceService: DeviceService? = null,
+    private val portStatusReader: DevicePortStatusReader? = null,
 ) : JobRunInterface {
     private var running = false
     private var startTime: Date? = null
@@ -48,8 +52,16 @@ class JobWorker(
             logger.info("Running job id=${job.id} name=${job.name} type=${job.jobtype?.name}")
 
             val enabledSensors = sensors.filter { it.enable != false }
-            if (enabledSensors.isNotEmpty()) {
-                readSensorTargets(enabledSensors)
+            if (deviceService != null && !PortConditionSupport.checkJobPortConditions(job, enabledSensors, deviceService, portStatusReader, null, { currentState = it })) {
+                isWaiting = true
+                finishAndExit("notrun")
+                logger.info("Job id=${job.id} finished - port conditions not matched")
+                return
+            }
+
+            val dataSensors = enabledSensors.filter { !PortConditionSupport.isConditionSensor(it) }
+            if (dataSensors.isNotEmpty()) {
+                readSensorTargets(dataSensors)
             }
 
             val enabledPorts = ports.filter { it.enable != false }

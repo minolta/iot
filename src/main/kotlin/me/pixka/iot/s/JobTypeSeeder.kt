@@ -5,6 +5,7 @@ import me.pixka.iot.run.ReadHtJobWorker
 import me.pixka.iot.run.ReadPressureJobWorker
 import me.pixka.iot.run.ReadVJobWorker
 import me.pixka.iot.run.SolarCheckJobWorker
+import me.pixka.iot.run.SolarMonthlyEnergyJobWorker
 import me.pixka.iot.run.SolarRunJobWorker
 import me.pixka.iot.run.TempJobWorker
 import org.slf4j.LoggerFactory
@@ -41,6 +42,8 @@ class JobTypeSeeder(
             PortJobWorker.JOB_TYPE_NAME to "Control device ports based on conditions",
             SolarCheckJobWorker.JOB_TYPE_NAME to "Check solar panel status and readings",
             SolarRunJobWorker.JOB_TYPE_NAME to "Run solar charging and port control logic",
+            SolarMonthlyEnergyJobWorker.JOB_TYPE_NAME to "Record monthly solar energy generation by billing cycle",
+            SolarMonthlyEnergyJobWorker.JOB_TYPE_NAME_ALIAS to "Record monthly solar energy generation alias",
             "humidity" to "Read humidity and control ports by humidity thresholds",
             "runhbyd1" to "Humidity job alias (legacy runhbyd1)",
             "readhumidity" to "Humidity job alias (legacy readhumidity)",

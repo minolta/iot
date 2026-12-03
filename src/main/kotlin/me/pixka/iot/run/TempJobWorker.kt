@@ -14,6 +14,8 @@ import me.pixka.iot.s.CheckTimeService
 
 import me.pixka.iot.s.DevicePortRunner
 
+import me.pixka.iot.s.DevicePortStatusReader
+
 import me.pixka.iot.s.DeviceSensorReader
 
 import me.pixka.iot.s.DeviceService
@@ -43,6 +45,8 @@ class TempJobWorker(
     private val portRunner: DevicePortRunner? = null,
 
     private val sensorReader: DeviceSensorReader? = null,
+
+    private val portStatusReader: DevicePortStatusReader? = null,
 
 ) : JobRunInterface {
 
@@ -142,6 +146,26 @@ class TempJobWorker(
 
 
 
+            if (!checkPortConditions(enabledSensors)) {
+
+                isWaiting = true
+
+                finishCycle("notrun")
+
+                jobLog.info(
+
+                    "TempWork job id=${job.id} finished - port conditions not matched, ports not run",
+
+                    currentState,
+
+                )
+
+                return
+
+            }
+
+
+
             if (sensorReader == null) {
 
                 currentState = "error: sensor reader missing"
@@ -154,7 +178,21 @@ class TempJobWorker(
 
 
 
-            val temperatureInRange = readTemperatureAndCheckRange(enabledSensors)
+            val tempSensors = tempSensorTargets(enabledSensors)
+
+            if (tempSensors.isEmpty()) {
+
+                currentState = "skipped: no temperature sensors"
+
+                jobLog.warn("TempWork job id=${job.id} skipped - no temperature sensors", currentState)
+
+                return
+
+            }
+
+
+
+            val temperatureInRange = readTemperatureAndCheckRange(tempSensors)
 
             if (!temperatureInRange) {
 
@@ -339,6 +377,254 @@ class TempJobWorker(
             currentState = finalState
 
         }
+
+    }
+
+
+
+    private fun checkPortConditions(enabledSensors: List<JobSensor>): Boolean {
+
+        enabledSensors.forEach { sensor ->
+
+            val isIoType = sensor.sensorType?.lowercase()?.let { it == "i/o" || it == "io" } == true
+
+            val requestedPorts = PortConditionSupport.extractRequestedPorts(sensor.name)
+
+            if (isIoType || requestedPorts.isNotEmpty()) {
+
+                val device = JobDeviceResolver.resolve(deviceService, sensor.device, sensor.device_id) ?: sensor.device
+
+                if (device == null) {
+
+                    currentState = "error: sensor device missing for condition ${sensor.name}"
+
+                    jobLog.error("TempWork job id=${job.id} failed - device missing for sensor condition ${sensor.name}", currentState)
+
+                    return false
+
+                }
+
+                sensor.device = device
+
+                sensor.device_id = device.id
+
+
+
+                if (portStatusReader == null) {
+
+                    currentState = "error: port status reader missing"
+
+                    jobLog.error("TempWork job id=${job.id} failed - port status reader missing", currentState)
+
+                    return false
+
+                }
+
+
+
+                val path = sensor.readPath?.trim()?.takeIf { it.isNotEmpty() } ?: "/"
+
+                currentState = "read port status ${sensor.name} dev#${device.id} ip=${device.ip}"
+
+                jobLog.info(
+
+                    "TempWork job id=${job.id} checking port condition ${sensor.name} dev#${device.id} " +
+
+                        "ip=${device.ip} path=$path fields=${if (requestedPorts.isEmpty()) "all" else requestedPorts.joinToString(",")}",
+
+                    currentState,
+
+                )
+
+
+
+                val status = portStatusReader.readPortStatus(device, path, requestedPorts)
+
+                if (!status.success) {
+
+                    currentState = "error: ${status.error}"
+
+                    jobLog.warn(
+
+                        "TempWork job id=${job.id} failed reading port status for sensor ${sensor.name} " +
+
+                            "dev#${device.id} error=${status.error}",
+
+                        currentState,
+
+                    )
+
+                    return false
+
+                }
+
+
+
+                val matched = PortConditionSupport.evaluateConditionExpression(status.ports, sensor.name)
+
+                jobLog.info(
+
+                    "TempWork job id=${job.id} sensor ${sensor.name} port status actual=${status.ports} matched=$matched",
+
+                    currentState,
+
+                )
+
+
+
+                if (!matched) {
+
+                    return false
+
+                }
+
+            }
+
+        }
+
+
+
+        val descConditions = PortJobConditionParser.parse(job.description)
+
+        if (descConditions.isNotEmpty()) {
+
+            val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id) ?: job.device
+
+            if (device == null) {
+
+                currentState = "error: job device missing for port condition"
+
+                jobLog.error("TempWork job id=${job.id} failed - job device missing", currentState)
+
+                return false
+
+            }
+
+            job.device = device
+
+            job.device_id = device.id
+
+
+
+            if (portStatusReader == null) {
+
+                currentState = "error: port status reader missing"
+
+                jobLog.error("TempWork job id=${job.id} failed - port status reader missing", currentState)
+
+                return false
+
+            }
+
+
+
+            val statusUrl = "http://${device.ip?.trim() ?: "?"}/"
+
+            currentState = "read port status dev#${device.id} ip=${device.ip}"
+
+            jobLog.info(
+
+                "TempWork job id=${job.id} checking description port conditions dev#${device.id} url=$statusUrl",
+
+                currentState,
+
+            )
+
+
+
+            val status = portStatusReader.readPortStatus(device)
+
+            if (!status.success) {
+
+                currentState = "error: ${status.error}"
+
+                jobLog.warn(
+
+                    "TempWork job id=${job.id} failed reading port status dev#${device.id} error=${status.error}",
+
+                    currentState,
+
+                )
+
+                return false
+
+            }
+
+
+
+            val matched = PortConditionSupport.evaluateConditionExpression(status.ports, job.description)
+
+            jobLog.info(
+
+                "TempWork job id=${job.id} description port status actual=${status.ports} matched=$matched",
+
+                currentState,
+
+            )
+
+
+
+            if (!matched) {
+
+                return false
+
+            }
+
+        }
+
+
+
+        return true
+
+    }
+
+
+
+    private fun tempSensorTargets(enabledSensors: List<JobSensor>): List<JobSensor> {
+
+        val nonConditionSensors = enabledSensors.filter { sensor ->
+
+            val isIoType = sensor.sensorType?.lowercase()?.let { it == "i/o" || it == "io" } == true
+
+            !isIoType && PortConditionSupport.extractRequestedPorts(sensor.name).isEmpty()
+
+        }
+
+        if (nonConditionSensors.isNotEmpty()) {
+
+            return nonConditionSensors
+
+        }
+
+
+
+        val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id) ?: job.device
+
+        if (device != null) {
+
+            return listOf(
+
+                JobSensor(
+
+                    device = device,
+
+                    device_id = device.id,
+
+                    name = device.name,
+
+                    sensorType = "humidity",
+
+                    readPath = "/",
+
+                ),
+
+            )
+
+        }
+
+
+
+        return emptyList()
 
     }
 

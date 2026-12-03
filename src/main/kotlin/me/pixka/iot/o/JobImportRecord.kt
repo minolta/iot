@@ -64,6 +64,7 @@ class JobImportPortRecord {
     var value: Int? = null
     var runtime: Long? = null
     var waittime: Long? = null
+    var startDelay: Long? = null
     var enable: Boolean? = true
     var sortOrder: Int? = 0
 }

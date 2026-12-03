@@ -152,6 +152,7 @@ class JobImportService(
                     value = port.value
                     runtime = port.runtime
                     waittime = port.waittime
+                    startDelay = port.startDelay
                     enable = port.enable
                     sortOrder = port.sortOrder
                 }
@@ -234,6 +235,7 @@ class JobImportService(
             value = record.value,
             runtime = record.runtime,
             waittime = record.waittime,
+            startDelay = record.startDelay,
             enable = record.enable,
             sortOrder = record.sortOrder,
         )

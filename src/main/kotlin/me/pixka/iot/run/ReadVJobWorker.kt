@@ -4,7 +4,9 @@ import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.o.SensorReadResult
 import me.pixka.iot.s.CheckTimeService
+import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
+import me.pixka.iot.s.DeviceService
 import org.slf4j.LoggerFactory
 import java.util.Date
 
@@ -13,6 +15,8 @@ class ReadVJobWorker(
     private val sensors: List<JobSensor> = emptyList(),
     private val checkTimeService: CheckTimeService,
     private val sensorReader: DeviceSensorReader?,
+    private val deviceService: DeviceService? = null,
+    private val portStatusReader: DevicePortStatusReader? = null,
 ) : JobRunInterface {
     private var running = false
     private var startTime: Date? = null
@@ -56,12 +60,6 @@ class ReadVJobWorker(
                 return
             }
 
-            if (sensorReader == null) {
-                currentState = "error: sensor reader missing"
-                logger.error("ReadV job id=${job.id} failed - sensor reader not configured")
-                return
-            }
-
             val targets = sensorTargets()
             if (targets.isEmpty()) {
                 currentState = "skipped: no device"
@@ -69,7 +67,23 @@ class ReadVJobWorker(
                 return
             }
 
-            readAndSaveVoltBatter(targets)
+            if (deviceService != null && !PortConditionSupport.checkJobPortConditions(job, targets, deviceService, portStatusReader, null, { setState(it) })) {
+                isWaiting = true
+                JobWorkerSupport.finishCycle(job, { setState(it) }, { isWaiting = true }) { isActive() }
+                logger.info("ReadV job id=${job.id} finished - port conditions not matched")
+                return
+            }
+
+            if (sensorReader == null) {
+                currentState = "error: sensor reader missing"
+                logger.error("ReadV job id=${job.id} failed - sensor reader not configured")
+                return
+            }
+
+            val dataSensors = targets.filter { !PortConditionSupport.isConditionSensor(it) }
+            if (dataSensors.isNotEmpty()) {
+                readAndSaveVoltBatter(dataSensors)
+            }
             JobWorkerSupport.finishCycle(job, { setState(it) }, { isWaiting = true }) { isActive() }
             if (isActive()) {
                 setState("ready")

@@ -51,6 +51,7 @@ class JobPortService(
                     value = incoming.value,
                     runtime = incoming.runtime,
                     waittime = incoming.waittime,
+                    startDelay = incoming.startDelay,
                     enable = incoming.enable ?: true,
                     sortOrder = incoming.sortOrder ?: index,
                 ),
@@ -71,6 +72,7 @@ class JobPortService(
         existing.value = port.value
         existing.runtime = port.runtime
         existing.waittime = port.waittime
+        existing.startDelay = port.startDelay
         existing.enable = port.enable
         existing.sortOrder = port.sortOrder
         return repo.saveAndFlush(existing)

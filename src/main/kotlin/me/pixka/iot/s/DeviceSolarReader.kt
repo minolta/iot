@@ -54,6 +54,32 @@ class DeviceSolarReader(
         return node.get(field).decimalValue()
     }
 
+    fun readFieldValue(device: Device, path: String = "/", field: String = "e"): Pair<BigDecimal?, String?> {
+        val (map, err) = readFields(device, path, field)
+        if (err != null) return Pair(null, err)
+        return Pair(map?.get(field), null)
+    }
+
+    fun readFields(device: Device, path: String = "/", vararg fields: String): Pair<Map<String, BigDecimal>?, String?> {
+        val ip = device.ip?.trim()?.takeIf { it.isNotEmpty() }
+            ?: return Pair(null, "Device ip is missing")
+        val readPath = path.trim().takeIf { it.isNotEmpty() } ?: "/"
+        val url = "http://$ip$readPath"
+        return try {
+            val raw = deviceHttp.getBody(url)
+                ?: return Pair(null, "Empty response from $url")
+            val node = jsonMapper.readTree(raw)
+            val resultMap = mutableMapOf<String, BigDecimal>()
+            for (field in fields) {
+                decimal(node, field)?.let { resultMap[field] = it }
+            }
+            Pair(resultMap, null)
+        } catch (e: Exception) {
+            logger.error("Failed reading fields ${fields.joinToString()} from $url: ${e.message}")
+            Pair(null, e.message ?: "Read failed")
+        }
+    }
+
     companion object {
         private val logger = LoggerFactory.getLogger(DeviceSolarReader::class.java)
     }

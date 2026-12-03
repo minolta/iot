@@ -42,6 +42,8 @@ class JobPort(
     var runtime: Long? = null,
     /** Wait time after runtime, in seconds */
     var waittime: Long? = null,
+    /** Delay before starting port execution, in seconds */
+    var startDelay: Long? = null,
     var enable: Boolean? = true,
     var sortOrder: Int? = 0,
 ) : Serializable {

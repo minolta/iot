@@ -23,7 +23,7 @@ internal object JobTimingSupport {
         }
     }
 
-    private fun sleepSeconds(seconds: Long, shouldContinue: () -> Boolean) {
+    fun sleepSeconds(seconds: Long, shouldContinue: () -> Boolean) {
         var remaining = seconds
         while (remaining > 0 && shouldContinue()) {
             TimeUnit.SECONDS.sleep(1)

@@ -57,6 +57,11 @@ internal object JobPortSupport {
 
         ports.forEach { target ->
             if (!shouldContinue()) return
+            target.startDelay?.takeIf { it > 0 }?.let { delaySec ->
+                onStateChange("port ${target.port} start delay ${delaySec}s")
+                JobTimingSupport.sleepSeconds(delaySec, shouldContinue)
+            }
+            if (!shouldContinue()) return
             onPortStart?.invoke(target)
             buildPortCall(jobId, target, portRunner, usePortDeviceTiming, fallbackRuntime, onStateChange)?.invoke()
 

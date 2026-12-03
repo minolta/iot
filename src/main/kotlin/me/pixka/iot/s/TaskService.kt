@@ -20,6 +20,7 @@ import me.pixka.iot.run.ReadHtJobWorker
 import me.pixka.iot.run.ReadPressureJobWorker
 import me.pixka.iot.run.ReadVJobWorker
 import me.pixka.iot.run.SolarCheckJobWorker
+import me.pixka.iot.run.SolarMonthlyEnergyJobWorker
 import me.pixka.iot.run.SolarRunJobWorker
 import me.pixka.iot.run.TempJobWorker
 import me.pixka.iot.run.VtaskJobWorker
@@ -50,6 +51,7 @@ class TaskService(
     private val deviceSensorReader: DeviceSensorReader,
     private val jobWorkerFactory: JobWorkerFactory,
     private val jobLogService: JobLogService,
+    private val jobEmailService: JobEmailService,
 ) {
     private val runningList = CopyOnWriteArrayList<JobRunInterface>()
     private val futures = ConcurrentHashMap<Long, Future<*>>()
@@ -161,6 +163,13 @@ class TaskService(
     fun loadAndRunSolarJobs(): Int =
         loadSolarJobs().count { job -> canRun(job) && runJob(job) }
 
+    fun loadSolarMonthlyEnergyJobs(): List<Job> =
+        (jobService.findEnabledByJobTypeName(SolarMonthlyEnergyJobWorker.JOB_TYPE_NAME) +
+            jobService.findEnabledByJobTypeName(SolarMonthlyEnergyJobWorker.JOB_TYPE_NAME_ALIAS)).distinctBy { it.id }
+
+    fun loadAndRunSolarMonthlyEnergyJobs(): Int =
+        loadSolarMonthlyEnergyJobs().count { job -> canRun(job) && runJob(job) }
+
     fun directRunJob(jobId: Long): DirectRunResponse {
         if (isJobRunning(jobId)) {
             return DirectRunResponse(jobId, false, "Job is already running")
@@ -256,15 +265,31 @@ class TaskService(
         runningList.add(worker)
         val lock = jobRunLock(jobId)
         val future = executor.submit {
+            var executionError: Exception? = null
             try {
                 waitForGroupExit(worker.getJob())
                 worker.run()
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
                 logger.warn("Job $jobId interrupted: ${e.message}")
+                executionError = e
             } catch (e: Exception) {
                 logger.error("Job $jobId worker failed: ${e.message}", e)
+                executionError = e
             } finally {
+                val finalState = worker.state()
+                val freshJob = jobService.find(jobId) ?: worker.getJob()
+                val isError = executionError != null ||
+                    finalState?.contains("error", ignoreCase = true) == true ||
+                    finalState?.startsWith("interrupted", ignoreCase = true) == true
+
+                if (isError) {
+                    val errMsg = executionError?.message ?: finalState ?: "Job encountered an error"
+                    jobEmailService.sendNotificationIfNeeded(freshJob, "ERROR", errMsg)
+                } else {
+                    jobEmailService.sendNotificationIfNeeded(freshJob, "COMPLETE", finalState ?: "Job completed successfully")
+                }
+
                 worker.setRun(false)
                 markWorkerFinished(jobId)
                 runningList.remove(worker)

@@ -140,4 +140,65 @@ class SolarServiceTest {
         assertEquals("resetday,22|diff,-1000|rang,200|laststatus,0|lastreset,$today", job.description)
         verify(jobRepository, times(1)).saveAndFlush(job)
     }
+
+    @Test
+    fun `evaluateDualSensor calculates pea minus solar plus diff correctly with solar_ted deduction`() {
+        val peaDevice = me.pixka.iot.d.Device(id = 1, ip = "192.168.1.10")
+        val solarDevice = me.pixka.iot.d.Device(id = 2, ip = "192.168.1.11")
+        val peaSensor = me.pixka.iot.d.JobSensor(id = 10, name = "PEA", device = peaDevice)
+        val solarSensor = me.pixka.iot.d.JobSensor(id = 11, name = "Solar", device = solarDevice)
+
+        // pea_e = 500
+        `when`(deviceSolarReader.readFieldValue(peaDevice, "/", "e")).thenReturn(Pair(BigDecimal("500"), null))
+        // solar_e = 300, solar_ted = 50 -> real_pea = 500 - 50 = 450
+        `when`(deviceSolarReader.readFields(solarDevice, "/", "e", "ted")).thenReturn(
+            Pair(mapOf("e" to BigDecimal("300"), "ted" to BigDecimal("50")), null)
+        )
+
+        val job = Job(id = 1L, description = "diff,50|rang,200")
+
+        val result = service.evaluateDualSensor(job, listOf(peaSensor, solarSensor))
+
+        // real_pea = 450, pea-solar = 450 - 300 = 150, total_result = 150 + 50 = 200, rang = 200 (canRun false since 200 is not > 200)
+        assertFalse(result.canRun)
+        assertEquals(BigDecimal("200"), result.statusValue)
+        assertEquals(BigDecimal("50"), result.diff)
+        assertEquals(BigDecimal("200"), result.hlow)
+        assertTrue(result.status!!.contains("pea_e=500"))
+        assertTrue(result.status!!.contains("solar_ted=50"))
+        assertTrue(result.status!!.contains("real_pea=450"))
+        assertTrue(result.status!!.contains("solar_e=300"))
+        assertTrue(result.status!!.contains("pea-solar=150"))
+        assertTrue(result.status!!.contains("diff=50"))
+        assertTrue(result.status!!.contains("status=200"))
+    }
+
+    @Test
+    fun `evaluateDualSensor resets solar_ted baseline on resetday`() {
+        val today = java.time.LocalDate.now()
+        val peaDevice = me.pixka.iot.d.Device(id = 1, ip = "192.168.1.10")
+        val solarDevice = me.pixka.iot.d.Device(id = 2, ip = "192.168.1.11")
+        val peaSensor = me.pixka.iot.d.JobSensor(id = 10, name = "PEA", device = peaDevice)
+        val solarSensor = me.pixka.iot.d.JobSensor(id = 11, name = "Solar", device = solarDevice)
+
+        `when`(deviceSolarReader.readFieldValue(peaDevice, "/", "e")).thenReturn(Pair(BigDecimal("600"), null))
+        // solar_e = 300, solar_ted = 100
+        `when`(deviceSolarReader.readFields(solarDevice, "/", "e", "ted")).thenReturn(
+            Pair(mapOf("e" to BigDecimal("300"), "ted" to BigDecimal("100")), null)
+        )
+
+        val job = Job(id = 1L, description = "resetday,22|diff,0|rang,200")
+
+        val result = service.evaluateDualSensor(job, listOf(peaSensor, solarSensor), dayOfMonth = 22)
+
+        // On resetday, lastted is set to current solar_ted (100).
+        // effective_solar_ted = 100 - 100 = 0.
+        // real_pea = 600 - 0 = 600.
+        // pea-solar = 600 - 300 = 300.
+        // statusValue = 300 + 0 = 300.
+        assertTrue(result.canRun)
+        assertEquals(BigDecimal("300"), result.statusValue)
+        assertEquals("resetday,22|diff,0|rang,200|lastted,100|lastreset,$today|laststatus,300", job.description)
+        verify(jobRepository, times(2)).saveAndFlush(job)
+    }
 }

@@ -7,6 +7,7 @@ import me.pixka.iot.d.JobSensor
 import me.pixka.iot.o.SensorReadResult
 import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
+import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
 import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.JobLogService
@@ -23,6 +24,7 @@ class HumidityJobWorker(
     private val jobLogService: JobLogService,
     private val portRunner: DevicePortRunner? = null,
     private val sensorReader: DeviceSensorReader? = null,
+    private val portStatusReader: DevicePortStatusReader? = null,
 ) : JobRunInterface {
     private var running = false
     private var startTime: Date? = null
@@ -75,6 +77,13 @@ class HumidityJobWorker(
                 return
             }
 
+            if (!PortConditionSupport.checkJobPortConditions(job, enabledSensors, deviceService, portStatusReader, jobLog, { currentState = it })) {
+                isWaiting = true
+                finishCycle("notrun")
+                jobLog.info("Humidity job id=${job.id} finished - port conditions not matched, pumps not run", currentState)
+                return
+            }
+
             if (sensorReader == null) {
                 currentState = "error: sensor reader missing"
                 finishCycle("error: sensor reader missing")
@@ -82,7 +91,15 @@ class HumidityJobWorker(
                 return
             }
 
-            val humidityInRange = readHumidityAndCheckRange(enabledSensors)
+            val dataSensors = enabledSensors.filter { !PortConditionSupport.isConditionSensor(it) }
+            if (dataSensors.isEmpty()) {
+                currentState = "skipped: no humidity sensors"
+                finishCycle("skipped: no humidity sensors")
+                jobLog.warn("Humidity job id=${job.id} skipped - no humidity sensors", currentState)
+                return
+            }
+
+            val humidityInRange = readHumidityAndCheckRange(dataSensors)
             if (!humidityInRange) {
                 isWaiting = true
                 finishCycle("notrun")

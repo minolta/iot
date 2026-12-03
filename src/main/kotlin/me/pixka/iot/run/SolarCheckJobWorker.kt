@@ -1,7 +1,7 @@
 package me.pixka.iot.run
 
 import me.pixka.iot.d.Job
-import me.pixka.iot.d.JobPort
+import me.pixka.iot.d.JobSensor
 import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.SolarService
@@ -10,6 +10,7 @@ import java.util.Date
 
 class SolarCheckJobWorker(
     private val job: Job,
+    private val sensors: List<JobSensor> = emptyList(),
     private val checkTimeService: CheckTimeService,
     private val solarService: SolarService,
     private val deviceService: DeviceService,
@@ -52,20 +53,40 @@ class SolarCheckJobWorker(
                 return
             }
 
-            val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
-            if (device == null) {
-                currentState = "error: job device missing"
-                logger.error("SolarCheck job id=${job.id} failed - job device not configured")
-                return
+            val enabledSensors = sensors.filter { it.enable != false }
+            enabledSensors.forEach { sensor ->
+                if (sensor.device == null && sensor.device_id != null) {
+                    sensor.device = deviceService.find(sensor.device_id!!)
+                }
             }
-            job.device = device
 
-            currentState = "read solar ${device.name ?: device.mac} dev#${device.id} ip=${device.ip}"
-            logger.info(
-                "SolarCheck job id=${job.id} reading solar dev#${device.id} ip=${device.ip} url=http://${device.ip}/",
-            )
-            val solarCheck = solarService.checkAndNotify(job)
-            if (solarCheck.error != null && solarCheck.reading?.success != true) {
+            val isDualSensorMode = enabledSensors.size >= 2 ||
+                JobTypeNames.matches(job.jobtype?.name, JOB_TYPE_NAME_2, "solarcheck2sensor")
+
+            val solarCheck = if (isDualSensorMode) {
+                currentState = "read dual solar sensors (solar/pea) job#${job.id}"
+                logger.info("SolarCheck job id=${job.id} reading dual sensors (solar & pea)")
+                solarService.checkAndNotifyDualSensor(job, sensors)
+            } else {
+                val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
+                if (device == null) {
+                    currentState = "error: job device missing"
+                    logger.error("SolarCheck job id=${job.id} failed - job device not configured")
+                    return
+                }
+                job.device = device
+                currentState = "read solar ${device.name ?: device.mac} dev#${device.id} ip=${device.ip}"
+                logger.info(
+                    "SolarCheck job id=${job.id} reading solar dev#${device.id} ip=${device.ip} url=http://${device.ip}/",
+                )
+                solarService.checkAndNotify(job)
+            }
+
+            if (solarCheck.error != null && solarCheck.reading?.success != true && !isDualSensorMode) {
+                currentState = "error: ${solarCheck.error}"
+                logger.warn("SolarCheck job id=${job.id} failed: ${solarCheck.error}")
+                return
+            } else if (solarCheck.error != null && isDualSensorMode) {
                 currentState = "error: ${solarCheck.error}"
                 logger.warn("SolarCheck job id=${job.id} failed: ${solarCheck.error}")
                 return
@@ -112,5 +133,6 @@ class SolarCheckJobWorker(
         private val logger = LoggerFactory.getLogger(SolarCheckJobWorker::class.java)
 
         const val JOB_TYPE_NAME = "solarcheck"
+        const val JOB_TYPE_NAME_2 = "solarcheck2"
     }
 }

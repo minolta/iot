@@ -6,6 +6,7 @@ import me.pixka.iot.d.JobSensor
 import me.pixka.iot.o.SensorReadResult
 import me.pixka.iot.s.CheckTimeService
 import me.pixka.iot.s.DevicePortRunner
+import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
 import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.JobLogService
@@ -21,6 +22,7 @@ class VtaskJobWorker(
     private val deviceService: DeviceService,
     private val portRunner: DevicePortRunner? = null,
     private val sensorReader: DeviceSensorReader? = null,
+    private val portStatusReader: DevicePortStatusReader? = null,
 ) : JobRunInterface {
 
     private var running = false
@@ -72,13 +74,32 @@ class VtaskJobWorker(
                 return
             }
 
+            if (!PortConditionSupport.checkJobPortConditions(job, enabledSensors, deviceService, portStatusReader, jobLog, { currentState = it })) {
+                isWaiting = true
+                finishCycle("notrun")
+                jobLog.info("Vtask job id=${job.id} finished - port conditions not matched, ports not run", currentState)
+                return
+            }
+
             if (sensorReader == null) {
                 currentState = "error: sensor reader missing"
                 jobLog.error("Vtask job id=${job.id} failed - sensor reader not configured", currentState)
                 return
             }
 
-            val voltageInRange = readVoltageAndCheckRange(enabledSensors)
+            val voltSensors = enabledSensors.filter { !PortConditionSupport.isConditionSensor(it) }
+            val dataSensors = voltSensors.ifEmpty {
+                JobDeviceResolver.resolve(deviceService, job.device, job.device_id)?.let { device ->
+                    listOf(JobSensor(device = device, device_id = device.id, name = device.name, sensorType = "volt", readPath = "/"))
+                } ?: emptyList()
+            }
+            if (dataSensors.isEmpty()) {
+                currentState = "skipped: no voltage sensors"
+                jobLog.warn("Vtask job id=${job.id} skipped - no voltage sensors", currentState)
+                return
+            }
+
+            val voltageInRange = readVoltageAndCheckRange(dataSensors)
             if (!voltageInRange) {
                 isWaiting = true
                 finishCycle("notrun")
