@@ -6,10 +6,13 @@ import java.time.LocalDate
 internal object SolarConfigParser {
     /** diff,-590 */
     private val diffPattern = Regex("""(?i)diff\s*,\s*(-?\d+(?:\.\d+)?)""")
+
     /** rang,200 or range,200 */
     private val rangePattern = Regex("""(?i)rang(?:e)?\s*,\s*(-?\d+(?:\.\d+)?)""")
+
     /** readv,2 or vbatt,2 */
     private val readVDevicePattern = Regex("""(?i)(?:readv|vbatt)\s*,\s*(\d+)""")
+
     /** notrun,10,11,12 */
     private val notRunPattern = Regex("""(?i)notrun\s*,\s*([\d,\s]+)""")
 
@@ -24,6 +27,41 @@ internal object SolarConfigParser {
 
     /** lastted,123.45 or peated,123.45 */
     private val lastTedPattern = Regex("""(?i)(?:lastted|peated)\s*,\s*(-?\d+(?:\.\d+)?)""")
+
+
+    fun parseRange(description: String?): Any? {
+        if (description.isNullOrBlank()) {
+            return null
+        }
+        val r = rangePattern.find(description)?.groupValues?.get(1) ?: return null
+
+        return r
+    }
+
+    private val rangUpdateRegex = Regex("""\brang,[^|]+""")
+
+    fun updateRangeValue(description: String, newValue: Number): String {
+        if (description.isNullOrBlank()) {
+            return description
+        }
+        return rangUpdateRegex.replace(description, "rang,$newValue")
+    }
+
+    /**
+     * ถ้าวันของเดือนคือ 31 return 30
+     * นอกนั้น 15
+     */
+    fun getDaysOfmounth(): Int {
+        val days = LocalDate.now().dayOfMonth
+
+        if (days == 31) {
+
+            return 15
+
+        }
+
+        return 30
+    }
 
     fun parseLastReset(description: String?): LocalDate? {
         if (description.isNullOrBlank()) {

@@ -20,8 +20,9 @@ class SolarServiceTest {
     private val deviceSolarReader = mock(DeviceSolarReader::class.java)
     private val readVDataService = mock(ReadVDataService::class.java)
     private val jobRepository = mock(JobRepository::class.java)
+    private val systemConfigService = mock(SystemConfigService::class.java)
 
-    private val service = SolarService(deviceSolarReader, readVDataService, jobRepository)
+    private val service = SolarService(deviceSolarReader, readVDataService, jobRepository,systemConfigService)
 
     @Test
     fun `parseResetDay parses correctly`() {

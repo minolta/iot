@@ -17,6 +17,7 @@ class SolarService(
     private val deviceSolarReader: DeviceSolarReader,
     private val readVDataService: ReadVDataService,
     private val jobRepository: JobRepository,
+    private val configService: SystemConfigService
 ) {
     private val runState = AtomicReference(SolarRunState())
 
@@ -105,18 +106,28 @@ class SolarService(
             //ตรวจสอบว่าวันนี้ตรงกับ reset day ยังถ้าตรง
             //TODO ตรวจสอบว่าเดือนนี้ มี 31 วันหรือไม่ถ้ามี update range 50+30  ถ้าไม่ใช่ 50+40
             val today = LocalDate.now()
+
             val lastReset = SolarConfigParser.parseLastReset(job.description)
             val alreadyResetToday = lastReset != null && (lastReset == today || lastReset.isAfter(today.minusDays(1)))
 
             if (!alreadyResetToday) {
+
+                //ถ้าวกำหนดวัน reset
                 lastTed = solarTed
                 var newDesc = SolarConfigParser.updateLastTed(job.description ?: "", lastTed)
                 newDesc = SolarConfigParser.updateLastReset(newDesc, today)
+
+                //50 is base update range ด้วยเปลียนไปตามเดือน
+                newDesc = SolarConfigParser.updateRangeValue(newDesc, SolarConfigParser.getDaysOfmounth()+configService.getInt("baseunit",50))
                 if (newDesc != job.description) {
                     job.description = newDesc
                     jobRepository.saveAndFlush(job)
                 }
+
+
             }
+
+
         }
 
         val effectiveSolarTed = solarTed.subtract(lastTed).coerceAtLeast(BigDecimal.ZERO)
