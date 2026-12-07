@@ -118,7 +118,7 @@ class SolarService(
                 newDesc = SolarConfigParser.updateLastReset(newDesc, today)
 
                 //50 is base update range ด้วยเปลียนไปตามเดือน
-                newDesc = SolarConfigParser.updateRangeValue(newDesc, SolarConfigParser.getDaysOfmounth()+configService.getInt("baseunit",50))
+                newDesc = SolarConfigParser.updateRangeValue(newDesc, getDaysOfmounth()+configService.getInt("baseunit",50))
                 if (newDesc != job.description) {
                     job.description = newDesc
                     jobRepository.saveAndFlush(job)
@@ -174,6 +174,18 @@ class SolarService(
             statusValue = statusValue,
             hlow = hlow,
         )
+    }
+
+    private fun getDaysOfmounth(): Int {
+        val days = LocalDate.now().dayOfMonth
+
+        if (days == 31) {
+
+            return configService.getInt("days31",15)
+
+        }
+
+        return configService.getInt("daysnot31",30)
     }
 
     fun check(job: Job): SolarCheckResult {
