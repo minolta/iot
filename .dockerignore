@@ -10,3 +10,5 @@ data/
 Dockerfile
 .dockerignore
 bash.exe.stackdump
+*.tar
+

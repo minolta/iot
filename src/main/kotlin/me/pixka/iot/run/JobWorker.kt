@@ -5,7 +5,9 @@ import me.pixka.iot.d.JobPort
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.o.SensorReadResult
 import me.pixka.iot.s.DevicePortRunner
+import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
+import me.pixka.iot.s.DeviceService
 import org.slf4j.LoggerFactory
 import java.util.Date
 
@@ -15,17 +17,21 @@ class JobWorker(
     private val sensors: List<JobSensor> = emptyList(),
     private val portRunner: DevicePortRunner? = null,
     private val sensorReader: DeviceSensorReader? = null,
+    private val deviceService: DeviceService? = null,
+    private val portStatusReader: DevicePortStatusReader? = null,
 ) : JobRunInterface {
     private var running = false
     private var startTime: Date? = null
     private var currentState: String? = null
     private val sensorResults = mutableListOf<SensorReadResult>()
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -39,14 +45,23 @@ class JobWorker(
 
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
             logger.info("Running job id=${job.id} name=${job.name} type=${job.jobtype?.name}")
 
             val enabledSensors = sensors.filter { it.enable != false }
-            if (enabledSensors.isNotEmpty()) {
-                readSensorTargets(enabledSensors)
+            if (deviceService != null && !PortConditionSupport.checkJobPortConditions(job, enabledSensors, deviceService, portStatusReader, null, { currentState = it })) {
+                isWaiting = true
+                finishAndExit("notrun")
+                logger.info("Job id=${job.id} finished - port conditions not matched")
+                return
+            }
+
+            val dataSensors = enabledSensors.filter { !PortConditionSupport.isConditionSensor(it) }
+            if (dataSensors.isNotEmpty()) {
+                readSensorTargets(dataSensors)
             }
 
             val enabledPorts = ports.filter { it.enable != false }
@@ -71,7 +86,7 @@ class JobWorker(
     private fun isActive(): Boolean = running && !Thread.currentThread().isInterrupted
 
     private fun finishAndExit(state: String) {
-        JobWorkerSupport.finishCycle(job, { currentState = it }) { isActive() }
+        JobWorkerSupport.finishCycle(job, { currentState = it }, { isWaiting = true }) { isActive() }
         if (isActive()) {
             currentState = state
         }
@@ -102,7 +117,13 @@ class JobWorker(
     }
 
     private fun runPortTargets(enabledPorts: List<JobPort>) {
-        JobPortSupport.runPorts(job.id, enabledPorts, portRunner, { isActive() }) { currentState = it }
+        JobPortSupport.runPorts(
+            jobId = job.id,
+            ports = enabledPorts,
+            portRunner = portRunner,
+            shouldContinue = { isActive() },
+            onStateChange = { currentState = it }
+        )
     }
 
     companion object {

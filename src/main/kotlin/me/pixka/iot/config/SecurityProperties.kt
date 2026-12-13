@@ -11,7 +11,8 @@ data class SecurityProperties(
 
 data class JwtProperties(
     val secret: String = "",
-    val expirationSeconds: Long = 86_400,
+    val expirationSeconds: Long = 2_592_000,
+    val rememberMeExpirationSeconds: Long = 31_536_000,
 )
 
 data class AdminSeedProperties(

@@ -27,7 +27,7 @@ class AuthService(
     private val passwordEncoder: PasswordEncoder,
     private val securityProperties: SecurityProperties,
 ) {
-    fun login(username: String, password: String): TokenResponse {
+    fun login(username: String, password: String, rememberMe: Boolean = false): TokenResponse {
         val trimmedUsername = username.trim()
         if (trimmedUsername.isEmpty() || password.isEmpty()) {
             throw ResponseStatusException(HttpStatus.BAD_REQUEST, "Username and password are required")
@@ -36,7 +36,7 @@ class AuthService(
             val authentication = authenticationManager.authenticate(
                 UsernamePasswordAuthenticationToken(trimmedUsername, password),
             )
-            createTokenResponse(authentication.name)
+            createTokenResponse(authentication.name, rememberMe)
         } catch (_: Exception) {
             throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "Invalid username or password")
         }
@@ -77,10 +77,14 @@ class AuthService(
         appUserRepository.save(appUser)
     }
 
-    fun createTokenResponse(username: String): TokenResponse {
+    fun createTokenResponse(username: String, rememberMe: Boolean = false): TokenResponse {
         val appUser = appUserRepository.findByUsername(username)
             ?: throw ResponseStatusException(HttpStatus.UNAUTHORIZED, "User not found")
-        val expiresIn = securityProperties.jwt.expirationSeconds
+        val expiresIn = if (rememberMe) {
+            securityProperties.jwt.rememberMeExpirationSeconds
+        } else {
+            securityProperties.jwt.expirationSeconds
+        }
         val now = Instant.now()
         val role = appUser.role.trim().uppercase().removePrefix("ROLE_")
         val claims = JwtClaimsSet.builder()

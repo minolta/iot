@@ -75,7 +75,6 @@ class LoggingJobWorker(
                 delegate.state(),
             )
         } finally {
-            delegate.setRun(false)
             monitor.interrupt()
             try {
                 monitor.join(1000)

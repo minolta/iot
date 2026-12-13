@@ -1,5 +1,6 @@
 package me.pixka.iot.run
 
+import me.pixka.iot.d.JobPort
 import me.pixka.iot.d.JobPump
 import me.pixka.iot.s.DevicePortRunner
 import org.slf4j.LoggerFactory
@@ -15,6 +16,7 @@ internal object JobPumpSupport {
         shouldContinue: () -> Boolean,
         simultaneous: Boolean = false,
         onStateChange: (String) -> Unit,
+        ports: List<JobPort> = emptyList(),
     ) {
         if (pumps.isEmpty()) return
 
@@ -24,7 +26,7 @@ internal object JobPumpSupport {
             val failure = AtomicReference<Exception?>(null)
             val threads = pumps.mapNotNull { target ->
                 if (!shouldContinue()) return@mapNotNull null
-                buildPumpCall(jobId, target, portRunner, simultaneous, onStateChange)?.let { call ->
+                buildPumpCall(jobId, target, portRunner, simultaneous, onStateChange, ports)?.let { call ->
                     Thread.ofVirtual().name("job-$jobId-pump-${target.port}").start {
                         try {
                             call()
@@ -52,7 +54,7 @@ internal object JobPumpSupport {
 
         pumps.forEach { target ->
             if (!shouldContinue()) return
-            buildPumpCall(jobId, target, portRunner, simultaneous, onStateChange)?.invoke()
+            buildPumpCall(jobId, target, portRunner, simultaneous, onStateChange, ports)?.invoke()
         }
     }
 
@@ -62,6 +64,7 @@ internal object JobPumpSupport {
         portRunner: DevicePortRunner?,
         simultaneous: Boolean,
         onStateChange: (String) -> Unit,
+        ports: List<JobPort>,
     ): (() -> Unit)? {
         val ip = target.device?.ip?.trim().orEmpty()
         val portKey = target.port?.trim()?.lowercase().orEmpty()
@@ -70,7 +73,15 @@ internal object JobPumpSupport {
             return null
         }
         val value = target.resolveValue()
-        val delaySec = JobPumpTimingSupport.deviceDelaySec(target.runtime)
+        val isSimultaneous = JobPumpTimingSupport.isSimultaneousDelay(target.runtime)
+        val delaySec = if (isSimultaneous) {
+            val enabledPorts = ports.filter { it.enable != false }
+            val totalPortRuntime = enabledPorts.sumOf { it.runtime ?: 0L }
+            val numPorts = enabledPorts.size.toLong()
+            totalPortRuntime + numPorts
+        } else {
+            JobPumpTimingSupport.deviceDelaySec(target.runtime)
+        }
         return {
             onStateChange("pump $portKey=$value dev#${target.device_id} ip=$ip delay=${delaySec}s")
             logger.info(

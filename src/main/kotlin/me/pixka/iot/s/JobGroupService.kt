@@ -54,13 +54,19 @@ class JobGroupRunService {
 
     fun canRunInGroup(job: Job, runningJobs: Collection<JobRunInterface>): Boolean {
         val groupId = job.groupIdOrNull() ?: return true
+        logger.info("Checking canRunInGroup for job id=${job.id} group=$groupId, running count=${runningJobs.size}")
+        runningJobs.forEach { worker ->
+            if (worker.getJob().groupIdOrNull() == groupId) {
+                logger.info("Group $groupId has worker id=${worker.getJobId()} runStatus=${worker.runStatus()} state=${worker.state()}")
+            }
+        }
         val blocked = runningJobs.any { worker ->
             worker.runStatus() &&
                 worker.getJobId() != job.id &&
                 worker.getJob().groupIdOrNull() == groupId
         }
         if (blocked) {
-            logger.debug("Job id=${job.id} waiting - another job in group $groupId is still running")
+            logger.info("Job id=${job.id} waiting - another job in group $groupId is still running")
         }
         return !blocked
     }

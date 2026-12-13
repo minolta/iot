@@ -100,6 +100,7 @@ class JobService(
         existing.description = job.description
         existing.enable = job.enable
         existing.enable_logs = job.enable_logs
+        existing.max_logs = job.max_logs
         existing.runtime = job.runtime
         existing.waittime = job.waittime
         existing.sdate = job.sdate
@@ -111,6 +112,8 @@ class JobService(
         existing.pump = job.pump
         existing.tlow = job.tlow
         existing.thigh = job.thigh
+        existing.vlow = job.vlow
+        existing.vhigh = job.vhigh
         existing.priority = job.priority
         resolveJobGroup(job)?.let {
             existing.jobgroup = it

@@ -10,8 +10,6 @@ import org.springframework.http.HttpStatus
 
 import org.springframework.stereotype.Service
 
-import org.springframework.web.client.RestClient
-
 import org.springframework.web.server.ResponseStatusException
 
 import tools.jackson.databind.json.JsonMapper
@@ -24,9 +22,9 @@ class DeviceLiveJsonService(
 
     private val deviceRepository: DeviceRepository,
 
-) {
+    private val deviceHttp: DeviceHttpClient,
 
-    private val restClient = RestClient.create()
+) {
 
     private val jsonMapper = JsonMapper.builder().findAndAddModules().build()
 
@@ -40,7 +38,7 @@ class DeviceLiveJsonService(
 
         return try {
 
-            val raw = restClient.get().uri(url).retrieve().body(String::class.java)
+            val raw = deviceHttp.getBody(url)
 
                 ?: throw ResponseStatusException(HttpStatus.BAD_GATEWAY, "Empty response from device")
 
@@ -76,7 +74,7 @@ class DeviceLiveJsonService(
 
         return try {
 
-            val body = restClient.get().uri(url).retrieve().body(String::class.java)?.trim().orEmpty()
+            val body = deviceHttp.getBody(url)?.trim().orEmpty()
 
             body.ifBlank { "Restart requested" }
 

@@ -1,15 +1,19 @@
 package me.pixka.iot.run
 
+import kotlinx.coroutines.runBlocking
 import me.pixka.iot.d.Job
 import me.pixka.iot.d.JobPort
-import me.pixka.iot.o.PortJobCondition
-import me.pixka.iot.s.CheckTimeService
-import me.pixka.iot.s.DevicePortRunner
-import me.pixka.iot.s.DevicePortStatusReader
-import me.pixka.iot.s.DeviceService
-import me.pixka.iot.s.JobLogService
+import me.pixka.iot.d.JobSensor
+import me.pixka.iot.d.SensorPortCheckResult
+import me.pixka.iot.s.*
 import org.slf4j.LoggerFactory
-import java.util.Date
+import java.util.*
+
+fun List<SensorPortCheckResult>.allSensorsValid(): Boolean =
+    this.isNotEmpty() && this.all { it.matched && it.error == null }
+
+fun List<SensorPortCheckResult>.failedSensors(): List<SensorPortCheckResult> =
+    this.filter { !it.matched || it.error != null }
 
 class PortJobWorker(
     private val job: Job,
@@ -19,6 +23,8 @@ class PortJobWorker(
     private val portStatusReader: DevicePortStatusReader,
     private val jobLogService: JobLogService,
     private val portRunner: DevicePortRunner? = null,
+    private val sensors: List<JobSensor>,
+    private val devicePollingService: DevicePollingService
 ) : JobRunInterface {
     private var running = false
     private var startTime: Date? = null
@@ -29,11 +35,13 @@ class PortJobWorker(
         jobLog.info("PortJob id=${job.id} stopped - outside time range", currentState)
     }
 
+    private var isWaiting = false
+
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running
+    override fun runStatus(): Boolean = running && !isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
@@ -43,8 +51,32 @@ class PortJobWorker(
 
     override fun startRun(): Date? = startTime
 
+
+    suspend fun checkSensorisOk(): Boolean {
+
+        val results: List<SensorPortCheckResult> =
+            devicePollingService
+                .pollAndCheckSensors(sensors, defaultPath = "/")
+
+        if (results.allSensorsValid()) {
+            println("ทุก sensor ถูกต้องครบถ้วนแล้ว (ผ่านทั้งหมด ${results.size} ตัว)")
+            return true
+        } else {
+            println("ยังมี sensor ไม่ถูกต้อง:")
+            results.failedSensors().forEach { bad ->
+                println(
+                    "- [${bad.ip}] ${bad.sensorName}: port=${bad.port}, " +
+                            "expected=${bad.expectedValue}, actual=${bad.actualValue}, error=${bad.error}"
+                )
+            }
+
+            return false
+        }
+    }
+
     override fun run() {
         running = true
+        isWaiting = false
         startTime = Date()
         try {
             currentState = "started"
@@ -56,19 +88,31 @@ class PortJobWorker(
                 return
             }
 
-            val conditions = PortJobConditionParser.parse(job.description)
-            if (conditions.isEmpty()) {
-                finishCycle("skipped: no port conditions in description")
-                jobLog.warn(
-                    "PortJob id=${job.id} skipped - description must contain conditions like port,D6,0 or port,D6,0|PALAlle",
-                    currentState,
-                )
+
+            val isOk = runBlocking {
+                checkSensorisOk()
+            }
+
+            if (!isOk) {
+                finishCycle("skipped: sensor not in condistion --- ")
+                jobLog.info("PortJob id=${job.id} skipped - sensor not in condistion", currentState)
                 return
             }
-            jobLog.info(
-                "PortJob id=${job.id} conditions=${PortConditionSupport.formatConditions(conditions)}",
-                currentState,
-            )
+
+//ไม่ใช้ port condition in description
+//            val conditions = PortJobConditionParser.parse(job.description)
+//            if (conditions.isEmpty()) {
+//                finishCycle("skipped: no port conditions in description")
+//                jobLog.warn(
+//                    "PortJob id=${job.id} skipped - description must contain conditions like port,D6,0 or port,D6,0|PALAlle",
+//                    currentState,
+//                )
+//                return
+//            }
+//            jobLog.info(
+//                "PortJob id=${job.id} conditions=${PortConditionSupport.formatConditions(conditions)}",
+//                currentState,
+//            )
 
             val device = JobDeviceResolver.resolve(deviceService, job.device, job.device_id)
             if (device == null) {
@@ -82,7 +126,7 @@ class PortJobWorker(
             currentState = "read port status ${device.name ?: device.ip} dev#${device.id} ip=${device.ip}"
             jobLog.info(
                 "PortJob id=${job.id} reading port status dev#${device.id} " +
-                    "device=${device.name ?: "?"} ip=${device.ip} url=$statusUrl",
+                        "device=${device.name ?: "?"} ip=${device.ip} url=$statusUrl",
                 currentState,
             )
             val status = portStatusReader.readPortStatus(device)
@@ -95,22 +139,27 @@ class PortJobWorker(
                 return
             }
 
-            jobLog.info(
-                "PortJob id=${job.id} port status dev#${device.id} actual=${status.ports} " +
-                    "expected=${PortConditionSupport.formatConditions(conditions)}",
-                currentState,
-            )
+//            jobLog.info(
+//                "PortJob id=${job.id} port status dev#${device.id} actual=${status.ports} " +
+//                        "expected=${PortConditionSupport.formatConditions(conditions)}",
+//                currentState,
+//            )
 
-            val matched = PortConditionSupport.conditionsMatch(status.ports, conditions)
-            if (!matched) {
-                finishCycle("completed: port conditions not matched, ports skipped")
-                jobLog.info(
-                    "PortJob id=${job.id} port conditions not matched - expected=${PortConditionSupport.formatConditions(conditions)} " +
-                        "actual=${status.ports}",
-                    currentState,
-                )
-                return
-            }
+//            val matched = PortConditionSupport.conditionsMatch(status.ports, conditions)
+//            if (!matched) {
+//                isWaiting = true
+//                finishCycle("notrun")
+//                jobLog.info(
+//                    "PortJob id=${job.id} port conditions not matched - expected=${
+//                        PortConditionSupport.formatConditions(
+//                            conditions
+//                        )
+//                    } " +
+//                            "actual=${status.ports}",
+//                    currentState,
+//                )
+//                return
+//            }
 
             val enabledPorts = ports.filter { it.enable != false }
             if (enabledPorts.isEmpty()) {
@@ -133,13 +182,13 @@ class PortJobWorker(
             val simultaneous = PortJobModeParser.isSimultaneousPortsForRun(
                 job.description,
                 enabledPorts.size,
-                conditions,
+                emptyList(),
             )
             currentState = if (simultaneous) "running ports (multi)" else "running ports"
             if (simultaneous) {
                 jobLog.info(
                     "PortJob id=${job.id} simultaneous port mode - fire all ports, " +
-                        "job runtime=${job.runtime ?: 0}s waittime=${job.waittime ?: 0}s",
+                            "job runtime=${job.runtime ?: 0}s waittime=${job.waittime ?: 0}s",
                     currentState,
                 )
             }
@@ -150,7 +199,7 @@ class PortJobWorker(
                 portRunner = portRunner,
                 shouldContinue = { isActive() },
                 waitLocally = !simultaneous,
-                usePortDeviceTiming = true,
+                usePortDeviceTiming = false,
                 simultaneous = simultaneous,
                 fallbackRuntime = job.runtime,
                 onStateChange = { phase ->
@@ -175,17 +224,26 @@ class PortJobWorker(
     private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun finishCycle(finalState: String) {
-        JobWorkerSupport.finishCycle(job, { phase ->
-            currentState = phase
-            jobLog.info("PortJob id=${job.id} $phase", phase)
-        }) { isActive() }
+        JobWorkerSupport.finishCycle(
+            job = job,
+            onStateChange = { phase ->
+                currentState = phase
+                jobLog.info("PortJob id=${job.id} $phase", phase)
+            },
+            onWaitStart = { isWaiting = true },
+            shouldContinue = { isActive() }
+        )
         if (isActive()) {
             currentState = finalState
         }
     }
 
+
     private fun logGpioTargets(ports: List<JobPort>, simultaneous: Boolean) {
-        jobLog.info("PortJob id=${job.id} calling ${ports.size} GPIO target(s) simultaneous=$simultaneous", currentState)
+        jobLog.info(
+            "PortJob id=${job.id} calling ${ports.size} GPIO target(s) simultaneous=$simultaneous",
+            currentState
+        )
         ports.forEach { port ->
             val ip = port.device?.ip?.trim().orEmpty()
             val portName = port.port?.trim().orEmpty()
@@ -201,7 +259,7 @@ class PortJobWorker(
             val state = "GPIO $portName=$value ip=$ip"
             jobLog.info(
                 "PortJob id=${job.id} GPIO target port=$portName=$value " +
-                    "dev#${port.device_id} device=${port.device?.name ?: "?"} ip=$ip url=$url",
+                        "dev#${port.device_id} device=${port.device?.name ?: "?"} ip=$ip url=$url",
                 state,
             )
         }

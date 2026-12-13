@@ -4,6 +4,7 @@ import me.pixka.iot.d.FwRelease
 import me.pixka.iot.o.SearchOption
 import me.pixka.iot.s.FwService
 import org.springframework.http.HttpStatus
+import org.springframework.web.bind.annotation.DeleteMapping
 import org.springframework.web.bind.annotation.GetMapping
 import org.springframework.web.bind.annotation.PathVariable
 import org.springframework.web.bind.annotation.PostMapping
@@ -43,4 +44,10 @@ class FwControl(
         val fwApp = fwService.findAppByName(appname.trim()) ?: return FwRelease(ver = 0)
         return fwService.latestRelease(fwApp.id) ?: FwRelease(ver = 0)
     }
+
+    @DeleteMapping("/{id}")
+    fun delete(@PathVariable id: Long) {
+        fwService.delete(id)
+    }
 }
+

@@ -22,7 +22,7 @@ class AuthControl(
     @CrossOrigin
     @PostMapping("/login")
     fun login(@RequestBody request: LoginRequest): TokenResponse =
-        authService.login(request.username, request.password)
+        authService.login(request.username, request.password, request.rememberMe)
 
     @GetMapping("/me")
     fun me(@AuthenticationPrincipal jwt: Jwt): CurrentUserResponse =

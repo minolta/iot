@@ -40,6 +40,7 @@ import javax.crypto.spec.SecretKeySpec
     JobLogProperties::class,
     ScheduleProperties::class,
     FwProperties::class,
+    DeviceHttpProperties::class,
 )
 class SecurityConfig(
     private val securityProperties: SecurityProperties,

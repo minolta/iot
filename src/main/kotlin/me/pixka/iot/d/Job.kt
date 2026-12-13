@@ -37,6 +37,14 @@ class Job(
     var enable: Boolean? = true,
     /** When true, job run events are kept in memory for the job log API */
     var enable_logs: Boolean? = false,
+    /** Email recipient(s) for notifications */
+    var email: String? = null,
+    /** When true, send email notification on successful completion */
+    var notify_on_complete: Boolean? = false,
+    /** When true, send email notification on error or interruption */
+    var notify_on_error: Boolean? = false,
+    /** Custom log limit for this job (overrides default maxPerJob) */
+    var max_logs: Int? = null,
     var runtime: Long? = null,
     var waittime: Long? = null,
     var sdate: Date? = null,
@@ -55,6 +63,10 @@ class Job(
     var tlow: BigDecimal? = null,
     /** Maximum temperature to trigger port actions */
     var thigh: BigDecimal? = null,
+    /** Minimum voltage/vbatt to trigger port actions */
+    var vlow: BigDecimal? = null,
+    /** Maximum voltage/vbatt to trigger port actions */
+    var vhigh: BigDecimal? = null,
     var priority: Int? = 0,
     @ManyToOne
     @JoinColumn(name = "jobgroup_id")
