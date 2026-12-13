@@ -5,13 +5,13 @@ import me.pixka.iot.d.JobPort
 import me.pixka.iot.d.JobPump
 import me.pixka.iot.d.JobSensor
 import me.pixka.iot.s.CheckTimeService
+import me.pixka.iot.s.DevicePollingService
 import me.pixka.iot.s.DevicePortRunner
 import me.pixka.iot.s.DevicePortStatusReader
 import me.pixka.iot.s.DeviceSensorReader
 import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.JobLogService
 import me.pixka.iot.s.SolarService
-import me.pixka.iot.run.SolarMonthlyEnergyJobWorker
 import me.pixka.iot.s.DeviceSolarReader
 import me.pixka.iot.s.SolarMonthlyEnergyService
 import org.springframework.stereotype.Component
@@ -27,6 +27,7 @@ class JobWorkerFactory(
     private val jobLogService: JobLogService,
     private val deviceSolarReader: DeviceSolarReader,
     private val solarMonthlyEnergyService: SolarMonthlyEnergyService,
+    private val devicePollingService: DevicePollingService
 ) {
 
     fun create(job: Job, ports: List<JobPort>, pumps: List<JobPump>, sensors: List<JobSensor>): JobRunInterface {
@@ -55,7 +56,8 @@ class JobWorkerFactory(
                 )
 
             JobTypeNames.matches(jobType, PortJobWorker.JOB_TYPE_NAME, "port") ->
-                PortJobWorker(job, ports, checkTimeService, deviceService, devicePortStatusReader, jobLogService, devicePortRunner)
+                PortJobWorker(job, ports, checkTimeService, deviceService, devicePortStatusReader, jobLogService,
+                    devicePortRunner,sensors,devicePollingService)
 
             JobTypeNames.matches(jobType, SolarCheckJobWorker.JOB_TYPE_NAME, SolarCheckJobWorker.JOB_TYPE_NAME_2) ->
                 SolarCheckJobWorker(job, sensors, checkTimeService, solarService, deviceService)
