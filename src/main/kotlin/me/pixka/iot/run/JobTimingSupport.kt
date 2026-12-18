@@ -14,23 +14,35 @@ internal object JobTimingSupport {
     ) {
         if (runtimeSec > 0 && shouldContinue()) {
             onStateChange("runtime ${runtimeSec}s")
-            sleepSeconds(runtimeSec, shouldContinue)
+            sleepSeconds(runtimeSec, shouldContinue) { rem ->
+                onStateChange("runtime ${rem}s")
+            }
         }
         if (waittimeSec > 0 && shouldContinue()) {
             onWaitStart?.invoke()
-            onStateChange("waittime ${waittimeSec}s")
-            sleepSeconds(waittimeSec, shouldContinue)
+            onStateChange("waittime (เหลือ ${waittimeSec}s)")
+            sleepSeconds(waittimeSec, shouldContinue) { rem ->
+                onStateChange("waittime (เหลือ ${rem}s)")
+            }
         }
     }
 
-    fun sleepSeconds(seconds: Long, shouldContinue: () -> Boolean) {
+    fun sleepSeconds(
+        seconds: Long,
+        shouldContinue: () -> Boolean,
+        onTick: ((Long) -> Unit)? = null,
+    ) {
         var remaining = seconds
         while (remaining > 0 && shouldContinue()) {
             TimeUnit.SECONDS.sleep(1)
             remaining--
+            if (shouldContinue()) {
+                onTick?.invoke(remaining)
+            }
         }
     }
 }
+
 
 internal object JobWorkerSupport {
     fun finishCycle(

@@ -13,6 +13,7 @@ import me.pixka.iot.s.DeviceService
 import me.pixka.iot.s.JobLogService
 import me.pixka.iot.s.SolarService
 import me.pixka.iot.s.DeviceSolarReader
+import me.pixka.iot.s.HumidityCacheService
 import me.pixka.iot.s.SolarMonthlyEnergyService
 import org.springframework.stereotype.Component
 
@@ -27,7 +28,8 @@ class JobWorkerFactory(
     private val jobLogService: JobLogService,
     private val deviceSolarReader: DeviceSolarReader,
     private val solarMonthlyEnergyService: SolarMonthlyEnergyService,
-    private val devicePollingService: DevicePollingService
+    private val devicePollingService: DevicePollingService,
+    private val humidityCacheService: HumidityCacheService
 ) {
 
     fun create(job: Job, ports: List<JobPort>, pumps: List<JobPump>, sensors: List<JobSensor>): JobRunInterface {
@@ -100,6 +102,7 @@ class JobWorkerFactory(
                     devicePortRunner,
                     deviceSensorReader,
                     devicePortStatusReader,
+                    humidityCacheService
                 )
 
             JobTypeNames.matches(jobType, VtaskJobWorker.JOB_TYPE_NAME) ->
