@@ -1,9 +1,9 @@
 package me.pixka.iot.run
 
-import me.pixka.iot.d.Job
-import me.pixka.iot.s.JobLogService
 import java.util.Date
 import java.util.concurrent.TimeUnit
+import me.pixka.iot.d.Job
+import me.pixka.iot.s.JobLogService
 
 /**
  * Persists START / RUN / ERROR / COMPLETE entries when [Job.enable_logs] is true.
@@ -12,6 +12,12 @@ class LoggingJobWorker(
     private val delegate: JobRunInterface,
     private val jobLogService: JobLogService,
 ) : JobRunInterface {
+    @Volatile
+    private var runId: String? = null
+
+    @Volatile
+    private var workerFinished: Boolean = false
+
     override fun getJobId(): Long = delegate.getJobId()
 
     override fun getJob(): Job = delegate.getJob()
@@ -26,6 +32,33 @@ class LoggingJobWorker(
 
     override fun startRun(): Date? = delegate.startRun()
 
+    override fun setRunId(runId: String?) {
+        this.runId = runId
+        delegate.setRunId(runId)
+    }
+
+    override fun getRunId(): String? = runId ?: delegate.getRunId()
+
+    private fun resolveRunId(fallbackRunId: String? = null): String? {
+        return getRunId()?.trim()?.takeIf { it.isNotEmpty() }
+            ?: fallbackRunId?.trim()?.takeIf { it.isNotEmpty() }
+    }
+
+    private fun withRunId(message: String, fallbackRunId: String? = null): String {
+        val activeId = resolveRunId(fallbackRunId)
+        return if (activeId == null) message else "[runId=$activeId] $message"
+    }
+
+    private fun appendLog(
+        jobId: Long,
+        level: String,
+        message: String,
+        state: String?,
+        fallbackRunId: String? = null,
+    ) {
+        jobLogService.append(jobId, level, withRunId(message, fallbackRunId), state)
+    }
+
     override fun run() {
         val job = delegate.getJob()
         if (job.enable_logs != true) {
@@ -34,14 +67,17 @@ class LoggingJobWorker(
         }
 
         val jobId = job.id
-        jobLogService.append(jobId, LEVEL_START, "Job started", null)
+        val capturedRunId = resolveRunId()
+        workerFinished = false
+
+        appendLog(jobId, LEVEL_START, "Job started", null, capturedRunId)
         var lastLoggedState: String? = null
         val monitor = Thread(
             {
-                while (delegate.runStatus() && !Thread.currentThread().isInterrupted) {
+                while (!workerFinished && !Thread.currentThread().isInterrupted) {
                     val currentState = delegate.state()
                     if (!currentState.isNullOrBlank() && currentState != lastLoggedState) {
-                        jobLogService.append(jobId, LEVEL_RUN, currentState, currentState)
+                        appendLog(jobId, LEVEL_RUN, currentState, currentState, capturedRunId)
                         lastLoggedState = currentState
                     }
                     try {
@@ -61,20 +97,23 @@ class LoggingJobWorker(
             delegate.run()
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
-            jobLogService.append(
+            appendLog(
                 jobId,
                 LEVEL_ERROR,
                 e.message ?: "Job interrupted",
                 delegate.state(),
+                capturedRunId,
             )
         } catch (e: Exception) {
-            jobLogService.append(
+            appendLog(
                 jobId,
                 LEVEL_ERROR,
                 e.message ?: "Job failed",
                 delegate.state(),
+                capturedRunId,
             )
         } finally {
+            workerFinished = true
             monitor.interrupt()
             try {
                 monitor.join(1000)
@@ -85,15 +124,16 @@ class LoggingJobWorker(
             val finalState = delegate.state()
             when {
                 finalState?.contains("error", ignoreCase = true) == true ->
-                    jobLogService.append(jobId, LEVEL_ERROR, finalState, finalState)
+                    appendLog(jobId, LEVEL_ERROR, finalState, finalState, capturedRunId)
                 finalState?.startsWith("interrupted", ignoreCase = true) == true ->
-                    jobLogService.append(jobId, LEVEL_ERROR, finalState, finalState)
+                    appendLog(jobId, LEVEL_ERROR, finalState, finalState, capturedRunId)
                 else ->
-                    jobLogService.append(
+                    appendLog(
                         jobId,
                         LEVEL_COMPLETE,
                         finalState ?: "Job completed",
                         finalState,
+                        capturedRunId,
                     )
             }
         }

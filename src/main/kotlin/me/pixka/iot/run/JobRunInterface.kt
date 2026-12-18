@@ -10,4 +10,6 @@ interface JobRunInterface : Runnable {
     fun setRun(running: Boolean)
     fun state(): String?
     fun startRun(): Date?
+    fun setRunId(runId: String?) {}
+    fun getRunId(): String? = null
 }
