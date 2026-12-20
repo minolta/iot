@@ -28,9 +28,18 @@ class HumidityJobWorker(
     private val portStatusReader: DevicePortStatusReader? = null,
     private val humidityCacheService: HumidityCacheService? = null,
 ) : JobRunInterface {
+    @Volatile
     private var running = false
+
+    @Volatile
     private var startTime: Date? = null
+
+    @Volatile
     private var currentState: String? = null
+
+    @Volatile
+    private var isWaiting = false
+
     private val sensorResults = mutableListOf<SensorReadResult>()
     private val jobLog = JobRunLogger(job, jobLogService, logger)
     private val activeCheck = ScheduledJobActive(job, checkTimeService, { running }) {
@@ -38,16 +47,20 @@ class HumidityJobWorker(
         jobLog.info("Humidity job id=${job.id} stopped - outside time range", currentState)
     }
 
-    private var isWaiting = false
-
     override fun getJobId(): Long = job.id
 
     override fun getJob(): Job = job
 
-    override fun runStatus(): Boolean = running && !isWaiting
+    // คืน true ตลอดจนกว่า run() จะจบจริง ป้องกัน queue ดึง job ถัดไปมาซ้อนช่วง waittime
+    override fun runStatus(): Boolean = running
+
+    fun isWaitingCycle(): Boolean = running && isWaiting
 
     override fun setRun(running: Boolean) {
         this.running = running
+        if (!running) {
+            isWaiting = false
+        }
     }
 
     override fun state(): String? = currentState
@@ -80,7 +93,6 @@ class HumidityJobWorker(
             }
 
             if (!PortConditionSupport.checkJobPortConditions(job, enabledSensors, deviceService, portStatusReader, jobLog, { currentState = it })) {
-                isWaiting = true
                 finishCycle("notrun")
                 jobLog.info("Humidity job id=${job.id} finished - port conditions not matched, pumps not run", currentState)
                 return
@@ -103,7 +115,6 @@ class HumidityJobWorker(
 
             val humidityInRange = readHumidityAndCheckRange(dataSensors)
             if (!humidityInRange) {
-                isWaiting = true
                 finishCycle("notrun")
                 jobLog.info(
                     "Humidity job id=${job.id} finished - humidity outside range " +
@@ -253,6 +264,7 @@ class HumidityJobWorker(
             jobLog.error("Humidity job id=${job.id} failed: ${e.message}", currentState)
             finishCycle(currentState ?: "error")
         } finally {
+            isWaiting = false
             running = false
         }
     }
@@ -279,17 +291,19 @@ class HumidityJobWorker(
     private fun isActive(): Boolean = activeCheck.isActive()
 
     private fun finishCycle(finalState: String) {
-        JobWorkerSupport.finishCycle(
-            job = job,
-            onStateChange = { phase ->
-                currentState = phase
-                jobLog.info("Humidity job id=${job.id} $phase", phase)
-            },
-            onWaitStart = { isWaiting = true },
-            shouldContinue = { isActive() }
-        )
-        if (isActive()) {
+        try {
+            JobWorkerSupport.finishCycle(
+                job = job,
+                onStateChange = { phase ->
+                    currentState = phase
+                    jobLog.info("Humidity job id=${job.id} $phase", phase)
+                },
+                onWaitStart = { isWaiting = true },
+                shouldContinue = { isActive() }
+            )
             currentState = finalState
+        } finally {
+            isWaiting = false
         }
     }
 
